@@ -80,6 +80,8 @@ def main(preview=None):
         assert _run(page, url, "apply", result["steps"][0]) == "clicked"
         assert _run(page, url, "apply", result["steps"][0]) == "ready"
         assert _run(page, url, "apply", ["open","Submit"]) == "missing"
+        assert _run(page, url, "apply", ["wait","Evidence"]) == "ready"
+        assert _run(page, url, "apply", ["wait","Missing field"]) == "missing"
         assert _run(page, url, "apply", result2["steps"][0]) == "clicked"
         assert _run(page, url, "apply", result2["steps"][0]) == "ready"
         assert area_clip(read_sections(page), result["keys"])["height"] > 200

@@ -50,6 +50,7 @@ class PatientDetailsDialog(QDialog):
         self.heading.setText(f"{self.patient_id} · {row.variant_count} til søk")
         lines = [
             f"{database}: {display_status_label(cell.label)}"
+            + ("\nMangler fullstendig treff · " + ", ".join(cell.missing) if cell.missing else "")
             + (f"\n{cell.detail}" if cell.detail else "")
             for database, cell in sorted(row.cells.items(), key=lambda pair: pair[0] != self.source)
         ]

@@ -14,6 +14,7 @@ Appen er et tolkningsverktøy. Funn, variantidentitet, referanselister og rappor
 må kontrolleres av kvalifisert personell før klinisk bruk.
 
 - [Hurtigguide for testversjonen med PDF og nettleserversjon](docs/brukerguide/README.md)
+- [Felles databaseoppsett, trinn og kildetest](docs/sokevalg.md)
 - [Redigerbare artefakt- og WHO-lister](reference_lists/README.md)
 - [Lagring, innlogging og feilsøking](docs/drift.md)
 
@@ -33,7 +34,7 @@ wheel-filen for versjonen du skal bruke:
 
 ```powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .\archer_prosess-0.2.0.dev3-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install .\archer_prosess-0.2.0.dev4-py3-none-any.whl
 .\.venv\Scripts\vpm-tolkning.exe
 ```
 

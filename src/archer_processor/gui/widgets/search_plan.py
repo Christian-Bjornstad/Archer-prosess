@@ -18,6 +18,7 @@ from archer_processor.services.browser_review import BrowserReviewService
 from archer_processor.services.capture_areas import (
     EXAMPLES, MAX_AREAS, area_clip, area_slots, areas_for, preview_sections, structure_signature,
 )
+from archer_processor.services.profile_store import save_profile
 from archer_processor.services.edge_actions import ACTION_NAMES, example_session
 from archer_processor.services.credentials import CredentialStoreError
 from archer_processor.services.search_options import PREFERENCES, preference_key
@@ -100,7 +101,7 @@ def attempt_text(item: DatabaseEvidence | None) -> str:
     attempts = raw.get("query_attempts")
     if item.database == "MTBP" and "clicked_queries" in raw:
         attempts = raw["clicked_queries"]
-    lines = []
+    lines = ["Gjenbrukt fra samme kjøring"] if raw.get("reused") else []
     timings = raw.get("query_timings") or []
     if isinstance(attempts, list):
         for index, query in enumerate(attempts):
@@ -422,6 +423,9 @@ class SearchPlanDialog(QDialog):
         self.clear_steps.clicked.connect(self.remove_steps)
         controls.addWidget(self.reject_box)
         controls.addWidget(self.steps_info, 1)
+        self.steps_btn = QPushButton("Trinn…")
+        self.steps_btn.clicked.connect(self.edit_steps)
+        controls.addWidget(self.steps_btn)
         controls.addWidget(self.clear_steps)
         controls.addWidget(self.test_button)
         outer.addWidget(frame)
@@ -439,7 +443,7 @@ class SearchPlanDialog(QDialog):
         cancel = QPushButton("Lukk")
         cancel.clicked.connect(self.reject)
         actions.addWidget(cancel)
-        self.save_button = QPushButton("Lagre valg")
+        self.save_button = QPushButton("Lagre for alle" if settings.setup_folder else "Lagre valg")
         self.save_button.setObjectName("PrimaryButton")
         self.save_button.setDefault(True)
         self.save_button.setToolTip("Gjelder neste uferdige oppslag. Fullførte resultater beholdes.")
@@ -540,6 +544,7 @@ class SearchPlanDialog(QDialog):
         text = " → ".join(f"{ACTION_NAMES[op]} · {title}" for op, title in steps)
         self.steps_info.setToolTip(text)
         self.steps_info.setText(text if len(text) <= 50 else f"{len(steps)} trinn · {text[:34]}…")
+        self.steps_btn.setVisible(0 <= i < len(groups))
         self.clear_steps.setVisible(bool(steps))
         self.test_button.setVisible(bool(groups or options.get("reject")))
         self.capture_info.setToolTip("")
@@ -566,6 +571,32 @@ class SearchPlanDialog(QDialog):
         self.set_actions(checked, options.get("steps", {}))
         self.show_slot()
         self.refresh()
+
+    def edit_steps(self):
+        from .step_editor import StepEditor
+
+        db = self.database.currentText()
+        index = self.slot_choice.currentIndex()
+        number = str(index + 1)
+        options = deepcopy(self.actions.get(db, {"reject": False, "steps": {}}))
+        profile = self.settings.browser_profile_root_path / db.lower()
+
+        def test(commands, i, stop):
+            trial = deepcopy(options)
+            trial["steps"][number] = commands
+            return example_session(profile, db, self.areas, self.signatures, trial,
+                                   index, stop, test=True, through=i + 1)
+
+        editor = StepEditor(options["steps"].get(number, []), test, self)
+        if editor.exec():
+            if editor.commands():
+                options["steps"][number] = editor.commands()
+            else:
+                options["steps"].pop(number, None)
+            self.set_actions(options["reject"], options["steps"])
+            self.show_slot()
+            self.refresh()
+        editor.deleteLater()
 
     def remove_steps(self):
         number = str(self.slot_choice.currentIndex() + 1)
@@ -696,7 +727,7 @@ class SearchPlanDialog(QDialog):
         for control in (self.database, self.variant, self.choice, self.next_choice, self.reset_button,
                         self.reset_area, self.slot_choice, self.remove_area, self.save_button,
                         self.import_btn, self.export_btn, self.reject_box, self.preview_button,
-                        self.test_button, self.clear_steps):
+                        self.test_button, self.clear_steps, self.steps_btn):
             control.setEnabled(not busy)
         self.pick_button.setText("Avbryt" if busy else "Rediger i Edge…")
         if not busy:
@@ -774,7 +805,7 @@ class SearchPlanDialog(QDialog):
         candidate = replace(self.settings, search_preferences=self.preferences, capture_areas=self.areas,
                             capture_signatures=self.signatures, edge_actions=self.actions)
         try:
-            candidate.save(update_credentials=False)
+            candidate = save_profile(candidate)
         except (OSError, ValueError, CredentialStoreError) as exc:
             QMessageBox.warning(self, "Kunne ikke lagre valgene", str(exc))
             return

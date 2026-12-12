@@ -1,7 +1,9 @@
-# VPM Tolkning · testversjon 0.2.0.dev3
+# VPM Tolkning · testversjon 0.2.0.dev4
 
 Bruk den nye hurtigguiden når du har knappen **Søk og skjermbilder**.
 Den viser import, søkevalg for alle fem kildene, bildeutsnitt og kontroll av vedlegg.
+Se [oppsett for arbeidsgruppen](../sokevalg.md) for fellesmappe, versjoner,
+trinn og kildetest som er lagt til etter at hurtigguiden ble laget.
 
 - [Hurtigguide i PDF, seks sider](VPM_Hurtigguide.pdf)
 - [Hurtigguide i nettleseren, alle bilder innebygd](VPM_Hurtigguide.html)

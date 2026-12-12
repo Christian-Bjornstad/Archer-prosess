@@ -53,6 +53,7 @@ def display_status_label(label: str) -> str:
 
 
 class StatusMatrix(QTableWidget):
+    retry_cell = pyqtSignal(str, str)
     cell_activated = pyqtSignal(str, str)
     patient_selection_changed = pyqtSignal()
     patient_focused = pyqtSignal(str)
@@ -87,6 +88,9 @@ class StatusMatrix(QTableWidget):
             self.setColumnWidth(column, 128)
         self.setColumnWidth(self.columnCount() - 1, 132)
         self.itemActivated.connect(self._emit_activation)
+        self.itemClicked.connect(self._show_missing)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._context_menu)
         self._rows: tuple[PatientStatusRow, ...] = ()
         self._checked_patients: set[str] = set()
         self._focused_patient_id: str | None = None
@@ -258,6 +262,30 @@ class StatusMatrix(QTableWidget):
         if item.data(Qt.ItemDataRole.UserRole) != user_data:
             item.setData(Qt.ItemDataRole.UserRole, user_data)
         return item
+
+    def _show_missing(self, item):
+        if 2 <= item.column() < 2 + len(self.databases):
+            cell = self._rows[item.row()].cells[self.databases[item.column()-2]]
+            if cell.coverage in {"yellow", "red"}:
+                self._emit_activation(item)
+
+    def _context_menu(self, point):
+        from PyQt6.QtWidgets import QMenu
+
+        item = self.itemAt(point)
+        if not item or not 2 <= item.column() < 2 + len(self.databases):
+            return
+        patient, db = item.data(Qt.ItemDataRole.UserRole)
+        menu = QMenu(self)
+        details = menu.addAction("Vis oppslag")
+        retry = menu.addAction(f"Prøv manglende på nytt · {db}")
+        retry.setEnabled(self._rows[item.row()].cells[db].coverage in {"red", "yellow"})
+        chosen = menu.exec(self.viewport().mapToGlobal(point))
+        if chosen == details:
+            self.cell_activated.emit(patient, db)
+        elif chosen == retry:
+            self.retry_cell.emit(patient, db)
+        menu.deleteLater()
 
     def _emit_activation(self, item: QTableWidgetItem) -> None:
         value = item.data(Qt.ItemDataRole.UserRole)

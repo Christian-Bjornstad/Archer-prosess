@@ -62,6 +62,10 @@ function controlPage(url, op, value) {
     return [c.kind === "tab" ? "tab" : c.active ? "close" : "open", c.label];
   }
   const [action, label] = value;
+  if (action === "wait") {
+    const fields = document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading],label,th,dt,summary,[role=tab],button');
+    return [...fields].some(el => visible(el) && name(el) === label) ? "ready" : "missing";
+  }
   const matches = controls().filter(c => c.label === label && c.kind === (action === "tab" ? "tab" : "panel"));
   if (matches.length !== 1) return matches.length ? "ambiguous" : "missing";
   const c = matches[0];

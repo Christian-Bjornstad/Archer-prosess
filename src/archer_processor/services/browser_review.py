@@ -182,6 +182,7 @@ class BrowserReviewService:
             raise ValueError("Ugyldig søkevalg.")
         self.capture_validator = capture_validator
         self.login_confirmed = False
+        self.lookup_run = None
         self._cosmic_cache: dict[tuple[str, ...], DatabaseEvidence] = {}
         self._result_checkpoint: Callable[[dict[str, list[DatabaseEvidence]]], None] | None = None
         self._mtbp_rejected_transcript_queries: set[str] = set()
@@ -411,30 +412,42 @@ class BrowserReviewService:
 
             def publish_result(variant: VariantRecord, evidence: DatabaseEvidence) -> None:
                 key = self.variant_key(variant)
+                if self.lookup_run:
+                    self.lookup_run.annotate(evidence, time.monotonic() - provider_started_at)
                 persist_result(variant, evidence)
                 published[key] = evidence
                 if checkpoint:
                     checkpoint(deepcopy({key: [evidence]}))
 
             previous_checkpoint = self._result_checkpoint
-            self._result_checkpoint = checkpoint
+            def retain_report(snapshot):
+                for key, items in snapshot.items():
+                    if items:
+                        published[key] = deepcopy(items[0])
+                if checkpoint:
+                    checkpoint(snapshot)
+
+            self._result_checkpoint = retain_report if self.lookup_run and database == "MTBP" else checkpoint
             previous_callback = self._variant_result_callback
             self._variant_result_callback = publish_result
             try:
-                database_results = self._search_database(
-                    database,
-                    pending_variants,
-                    provider_directory,
-                    progress=provider_progress,
-                    prior_evidence=prior_evidence,
-                )
+                if self.lookup_run is None:
+                    database_results = self._search_database(
+                        database, pending_variants, provider_directory,
+                        progress=provider_progress, prior_evidence=prior_evidence,
+                    )
+                else:
+                    database_results = self.lookup_run.search(
+                        self, database, pending_variants, provider_directory, published,
+                        provider_progress, prior_evidence,
+                    )
             finally:
                 self._variant_result_callback = previous_callback
                 self._result_checkpoint = previous_checkpoint
             provider_duration = time.monotonic() - provider_started_at
             unpublished_results = {
                 key: evidence for key, evidence in database_results.items()
-                if published.get(key) is not evidence
+                if database == "MTBP" or published.get(key) is not evidence
             }
             for key, evidence in unpublished_results.items():
                 variant = variants_by_key.get(key)
@@ -906,7 +919,7 @@ class BrowserReviewService:
                 cosmic_id, variant.symbol, variant.hgvsc, variant.hgvsp,
                 variant.genomic_location, variant.ref_allele, variant.alt_allele,
             )
-            if cache_key in self._cosmic_cache:
+            if self.lookup_run is None and cache_key in self._cosmic_cache:
                 result = deepcopy(self._cosmic_cache[cache_key])
                 result.raw.setdefault("cache_hits", []).append(cosmic_id)
                 if progress:
@@ -923,7 +936,7 @@ class BrowserReviewService:
                         "COSMIC", "error", f"COSMIC browser lookup failed: {exc}",
                         accession=cosmic_id, raw={"query_attempts": list(attempts)},
                     )
-                if result.status == "found":
+                if self.lookup_run is None and result.status == "found":
                     self._cosmic_cache[cache_key] = deepcopy(result)
             result.raw["query_attempts"] = list(attempts)
             attempt_results.append(
@@ -1417,6 +1430,7 @@ class BrowserReviewService:
                 evidence.status = "partial_capture"
                 evidence.raw["lookup_status"] = "found"
                 evidence.raw["failure_stage"] = "capture"
+                evidence.raw["failed_frame"] = 1
                 if isinstance(exc, LayoutChanged):
                     evidence.raw["layout_warning"] = str(exc)
                 evidence.summary = f"ClinVar-varianten ble kontrollert, men bildet mangler. {exc}"
@@ -1536,7 +1550,11 @@ class BrowserReviewService:
                 evidence.status = "partial_capture"
                 evidence.raw["lookup_status"] = "found"
                 evidence.raw["failure_stage"] = "capture"
+                evidence.raw["failed_frame"] = index
                 if isinstance(exc, LayoutChanged):
+                    match = re.match(r"Trinn (\d+) ", str(exc))
+                    if match:
+                        evidence.raw["failed_step"] = int(match.group(1))
                     evidence.raw["layout_warning"] = str(exc)
                 evidence.summary += f" Valgt bildeutsnitt {index}/{len(groups)} kunne ikke brukes. {exc}"
                 return evidence

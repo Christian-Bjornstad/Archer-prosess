@@ -263,3 +263,50 @@ def test_bad_secondary_and_duplicates_rejected_and_missing_method_skipped():
     service = BrowserReviewService(search_preferences={"ClinVar:dup":"protein","ClinVar:dup:next":"position"})
     queries = service.query_plan("ClinVar",variant())
     assert queries[0].endswith("[chrpos37]") and len(queries) == len(set(queries))
+
+
+def test_optional_disabled_wait_and_ambiguity(monkeypatch):
+    from archer_processor.services import edge_actions as actions
+    from archer_processor.services.capture_areas import EXAMPLES, LayoutChanged
+    class Page:
+        url = EXAMPLES["ClinVar"]
+        def wait_for_timeout(self, ms):
+            pass
+    seen = []
+    def run(page, url, op, step):
+        seen.append(step)
+        return {"open":"missing", "wait":"ready", "close":"ambiguous"}[step[0]]
+    monkeypatch.setattr(actions, "_run", run)
+    steps = [["off:close","Gene"], ["maybe:open","Panel"], ["wait","Evidence"]]
+    actions.run_steps(Page(), "ClinVar", Page.url, steps)
+    assert seen == [["open","Panel"], ["wait","Evidence"]]
+    with pytest.raises(LayoutChanged):
+        actions.run_steps(Page(), "ClinVar", Page.url, [["maybe:close","Gene"]])
+    assert not actions.valid_steps([["maybe:click","Secret"]])
+
+
+def test_step_list_edit_reorder_and_disable(qt_app):
+    from archer_processor.gui.widgets.step_editor import StepEditor
+    dialog = StepEditor([["open","Gene"],["tab","Summary"]], lambda *args: None)
+    dialog.steps.setCurrentRow(1)
+    dialog.mode.setCurrentIndex(2)
+    dialog.apply_change()
+    dialog.move(-1)
+    assert dialog.commands() == [["off:tab","Summary"], ["open","Gene"]]
+    dialog.reject()
+
+
+def test_step_button_exercises_current_edits(qt_app):
+    from archer_processor.gui.widgets.step_editor import StepEditor
+    calls = []
+    def test(commands, i, stop):
+        calls.append((commands, i))
+        return "OK"
+    dialog = StepEditor([["open","Gene"]],test)
+    dialog.field.setText("Variant")
+    dialog.try_step()
+    assert dialog.worker.wait(2000)
+    qt_app.processEvents()
+    assert calls == [([["open","Variant"]],0)]
+    assert dialog.message.text() == "OK"
+    dialog.reject()

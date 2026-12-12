@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QInputDialog,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
@@ -87,6 +88,10 @@ from archer_processor.gui.widgets.file_drop import AnalysisFileDrop
 from archer_processor.gui.widgets.search_plan import SearchPlanDialog
 from archer_processor import __version__
 from archer_processor.services.run_journal import RunJournal
+from archer_processor.services import profile_store
+from archer_processor.services.lookup_run import LookupRun
+from archer_processor.services.support_report import RunProgress, support_report
+from archer_processor.gui.widgets.source_check import SourceCheckDialog
 
 
 AUTOMATIC_RETRYABLE_EVIDENCE_STATUSES = frozenset(
@@ -341,6 +346,7 @@ def _retryable_source_pairs(
     variants,
     evidence: dict[str, list[DatabaseEvidence]],
     databases: list[str],
+    *, include_misses=False,
 ) -> set[tuple[str, str]]:
     """Attempted lookups a user can explicitly retry for these variants."""
     selected = set(databases)
@@ -351,6 +357,8 @@ def _retryable_source_pairs(
             if item.database not in selected:
                 continue
             status = item.status.strip().casefold()
+            if include_misses and item.database != "MTBP" and status == "not_found":
+                pairs.add((key, item.database))
             if status in RETRYABLE_EVIDENCE_STATUSES or (
                 status == "found" and not is_completed_evidence(item)
             ):
@@ -400,6 +408,32 @@ class SearchPauseControl:
             pause_changed(False)
         if stop_requested():
             raise BrowserReviewCancelled("Evidence search stopped by user.")
+
+
+def _review_service(settings, stop=None, pause=None):
+    return BrowserReviewService(
+        profile_root=settings.browser_profile_root_path,
+        mtbp_cancer_type=settings.mtbp_cancer_type,
+        clinvar_api_key=settings.clinvar_api_key,
+        analysis_timeout_ms=settings.mtbp_timeout_minutes * 60_000,
+        request_delay_ms=settings.browser_delay_seconds * 1_000,
+        request_delay_max_ms=settings.browser_delay_max_seconds * 1_000,
+        cosmic_email=settings.cosmic_email,
+        cosmic_password=settings.cosmic_password,
+        oncokb_email=settings.oncokb_email,
+        oncokb_password=settings.oncokb_password,
+        franklin_email=settings.franklin_email,
+        franklin_password=settings.franklin_password,
+        mtbp_email=settings.mtbp_email,
+        mtbp_password=settings.mtbp_password,
+        stop_requested=stop,
+        pause_wait=pause,
+        search_preferences=settings.search_preferences,
+        capture_areas=settings.capture_areas,
+        capture_signatures=settings.capture_signatures,
+        edge_actions=settings.edge_actions,
+        browser_background=settings.browser_background,
+    )
 
 
 class DatabaseWorker(QObject):
@@ -628,29 +662,9 @@ class DatabaseWorker(QObject):
         return result
 
     def _browser_service(self) -> BrowserReviewService:
-        return BrowserReviewService(
-            profile_root=self.settings.browser_profile_root_path,
-            mtbp_cancer_type=self.settings.mtbp_cancer_type,
-            clinvar_api_key=self.settings.clinvar_api_key,
-            analysis_timeout_ms=self.settings.mtbp_timeout_minutes * 60_000,
-            request_delay_ms=self.settings.browser_delay_seconds * 1_000,
-            request_delay_max_ms=self.settings.browser_delay_max_seconds * 1_000,
-            cosmic_email=self.settings.cosmic_email,
-            cosmic_password=self.settings.cosmic_password,
-            oncokb_email=self.settings.oncokb_email,
-            oncokb_password=self.settings.oncokb_password,
-            franklin_email=self.settings.franklin_email,
-            franklin_password=self.settings.franklin_password,
-            mtbp_email=self.settings.mtbp_email,
-            mtbp_password=self.settings.mtbp_password,
-            stop_requested=self._stop_requested,
-            pause_wait=self._wait_if_paused,
-            search_preferences=self.settings.search_preferences,
-            capture_areas=self.settings.capture_areas,
-            capture_signatures=self.settings.capture_signatures,
-            edge_actions=self.settings.edge_actions,
-            browser_background=self.settings.browser_background,
-        )
+        service = _review_service(self.settings, self._stop_requested, self._wait_if_paused)
+        service.lookup_run = LookupRun(self.settings.setup_revision)
+        return service
 
     def request_pause(self) -> None:
         self.pause_control.request_pause()
@@ -1106,6 +1120,8 @@ class BrowserReviewWorker(QObject):
             pass_evidence=accumulated_evidence,
         )
         _merge_evidence_results(accumulated_evidence, patient_evidence)
+        if isinstance(getattr(service, "lookup_run", None), LookupRun):
+            return patient_evidence
         retry_pairs = self._automatic_retry_pairs(
             patient_evidence, active_databases
         )
@@ -1221,29 +1237,9 @@ class BrowserReviewWorker(QObject):
         )
 
     def _build_service(self) -> BrowserReviewService:
-        return BrowserReviewService(
-            profile_root=self.settings.browser_profile_root_path,
-            mtbp_cancer_type=self.settings.mtbp_cancer_type,
-            clinvar_api_key=self.settings.clinvar_api_key,
-            analysis_timeout_ms=self.settings.mtbp_timeout_minutes * 60_000,
-            request_delay_ms=self.settings.browser_delay_seconds * 1_000,
-            request_delay_max_ms=self.settings.browser_delay_max_seconds * 1_000,
-            cosmic_email=self.settings.cosmic_email,
-            cosmic_password=self.settings.cosmic_password,
-            oncokb_email=self.settings.oncokb_email,
-            oncokb_password=self.settings.oncokb_password,
-            franklin_email=self.settings.franklin_email,
-            franklin_password=self.settings.franklin_password,
-            mtbp_email=self.settings.mtbp_email,
-            mtbp_password=self.settings.mtbp_password,
-            stop_requested=self._stop_requested,
-            pause_wait=self._wait_if_paused,
-            search_preferences=self.settings.search_preferences,
-            capture_areas=self.settings.capture_areas,
-            capture_signatures=self.settings.capture_signatures,
-            edge_actions=self.settings.edge_actions,
-            browser_background=self.settings.browser_background,
-        )
+        service = _review_service(self.settings, self._stop_requested, self._wait_if_paused)
+        service.lookup_run = LookupRun(self.settings.setup_revision)
+        return service
 
     def request_pause(self) -> None:
         self.pause_control.request_pause()
@@ -1328,6 +1324,8 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.settings = AppSettings.load()
+        self._shared_warning = ""
+        self._sync_setup()
         self.result: ProcessingResult | None = None
         self.evidence = {}
         self.database_skip_keys: set[str] = set()
@@ -1356,6 +1354,13 @@ class MainWindow(QMainWindow):
         self._search_pause_requested = False
         self._search_stop_requested = False
         self._search_started_at: float | None = None
+        self.lookup_progress = None
+        self.progress_timer = QTimer(self)
+        self.progress_timer.setInterval(1000)
+        self.progress_timer.timeout.connect(self._show_lookup_progress)
+        self._save_attempts = {}
+        self._pending_saves = set()
+        self._closing = False
         self._operation_active = False
         self._active_sources: set[tuple[str, str]] = set()
         self._search_pending_pairs: set[tuple[str, str]] = set()
@@ -1414,6 +1419,7 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 self.status_bar.showMessage("Vent til arbeidet er ferdig før du lukker appen. Et aktivt søk kan avsluttes med Stop Search.")
                 return
+        self._closing = True
         super().closeEvent(event)
 
     def _build_ui(self) -> None:
@@ -1795,6 +1801,15 @@ class MainWindow(QMainWindow):
         )
         self.check_sessions_btn.clicked.connect(self._start_session_check)
         file_row.addWidget(self.current_workbook_label, 1)
+        self.view_choice = QComboBox()
+        self.view_choice.setAccessibleName("Vis pasienter")
+        self.view_choice.addItems(["Alle pasienter", "Skjul ferdige", "Feil og mangler", "Flest mangler"])
+        self.view_choice.setToolTip("Visningen endrer ikke avkryssing eller søkeutvalg.")
+        self.view_choice.currentIndexChanged.connect(self._refresh_operations_cockpit)
+        file_row.addWidget(self.view_choice)
+        self.check_sources_btn = QPushButton("Test alle kilder…")
+        self.check_sources_btn.clicked.connect(self._check_sources)
+        file_row.addWidget(self.check_sources_btn)
         file_row.addWidget(self.check_sessions_btn)
         layout.addLayout(file_row)
         self.session_check_summary = QLabel('Innlogging er ikke sjekket i denne økten.')
@@ -1907,6 +1922,7 @@ class MainWindow(QMainWindow):
         self.status_matrix.patient_selection_changed.connect(self._update_priority_controls)
         self.status_matrix.patient_focused.connect(self._update_patient_focus)
         self.status_matrix.cell_activated.connect(lambda patient, column: self._show_patient_details(patient, column))
+        self.status_matrix.retry_cell.connect(self._retry_cell)
         layout.addWidget(self.status_matrix, 1)
 
         exports = QFrame()
@@ -1960,6 +1976,9 @@ class MainWindow(QMainWindow):
         advanced.addWidget(self.browser_database_combo, 1, 0)
         advanced.addWidget(self.browser_signin_btn, 1, 1)
         advanced.addWidget(self.browser_review_btn, 1, 2)
+        self.support_btn = QPushButton("Lagre teknisk feillogg…")
+        self.support_btn.clicked.connect(self._export_support_report)
+        advanced.addWidget(self.support_btn, 2, 0, 1, 2)
         advanced.addWidget(self.retry_report_saves_button, 3, 0, 1, 3)
         self.advanced_evidence_content.hide()
         layout.addWidget(self.advanced_evidence_content)
@@ -1991,12 +2010,15 @@ class MainWindow(QMainWindow):
             *getattr(self, 'source_access_buttons', {}).values(),
             *getattr(self, 'source_login_buttons', {}).values(),
             self.browser_signin_btn,
-            self.check_sessions_btn,
+            self.check_sessions_btn, self.check_sources_btn,
         ):
             button.setEnabled(available)
 
     def _show_search_plan(self, checked=False, *, database=None, patient=None) -> None:
         if self._browser_recovery_blocked():
+            return
+        if not self._sync_setup():
+            QMessageBox.warning(self, "Fellesoppsett", self._shared_warning)
             return
         focused = patient or self.status_matrix.focused_patient()
         variants = sorted(self.result.variants, key=lambda v: v.patient_id != focused) if self.result else []
@@ -2010,11 +2032,20 @@ class MainWindow(QMainWindow):
             dialog.database.setCurrentText(database)
         if dialog.exec():
             self.settings = dialog.settings
+            self._setup_status()
             self.status_bar.showMessage("Søkevalg og bildeutsnitt lagret", 4000)
         dialog.deleteLater()
 
     def _update_patient_focus(self, patient_id: str) -> None:
         self.patient_details_btn.setEnabled(bool(patient_id))
+
+    def _retry_cell(self, patient, database):
+        if self._operation_active:
+            return
+        if not self.db_checks[database].isChecked():
+            self.status_bar.showMessage(f"Velg {database} før nytt søk.", 5000)
+            return
+        self._start_database_search(patient_ids={patient}, only_database=database, retry_failed_only=True)
 
     def _show_patient_details(self, patient_id: str | bool | None = None, database=None) -> None:
         patient = patient_id if isinstance(patient_id, str) else self.status_matrix.focused_patient()
@@ -2025,18 +2056,25 @@ class MainWindow(QMainWindow):
         dialog.source = database
         if database in self.databases:
             dialog.plan_button.setText(f"Vis søk og skjermbilder for {database}…")
+            dialog.retry_button.setText(f"Prøv manglende oppslag i {database} på nytt")
 
         def refresh(*_args) -> None:
             sources = [db for db, check in self.db_checks.items() if check.isChecked()]
+            if database in self.databases:
+                sources = [database] if database in sources else []
             retry_enabled = not self._operation_active and bool(_retryable_source_pairs(
                 self._variants_for_search(patient_ids={patient}), self.evidence, sources,
+                include_misses=database in self.databases,
             ))
             dialog.plan_button.setEnabled(not self._operation_active)
             dialog.set_patient(self.status_matrix.patient_details(patient), retry_enabled=retry_enabled)
 
-        dialog.retry_requested.connect(lambda selected: self._start_database_search(
-            patient_ids={selected}, retry_failed_only=True,
-        ))
+        if database in self.databases:
+            dialog.retry_requested.connect(lambda selected: self._retry_cell(selected, database))
+        else:
+            dialog.retry_requested.connect(lambda selected: self._start_database_search(
+                patient_ids={selected}, retry_failed_only=True,
+            ))
         self.status_matrix.patient_details_changed.connect(refresh)
         refresh()
         try:
@@ -2047,6 +2085,48 @@ class MainWindow(QMainWindow):
         if dialog.open_plan:
             self._show_search_plan(database=database, patient=patient)
 
+
+    def _sync_setup(self):
+        try:
+            latest = profile_store.refresh_profile(self.settings)
+            if latest != self.settings:
+                latest.save(update_credentials=False)
+                self.settings = latest
+            self._shared_warning = ""
+        except (OSError, ValueError):
+            self._shared_warning = "Fellesoppsettet er utilgjengelig eller ugyldig. Bruker siste lokale kopi."
+        self._setup_status()
+        return not self._shared_warning
+
+    def _setup_status(self):
+        if hasattr(self, "setup_status"):
+            scope = "Felles" if self.settings.setup_folder else "Lokalt"
+            self.setup_status.setText(self._shared_warning or f"{scope} · versjon {self.settings.setup_revision or 'standard'}")
+
+    def _browse_setup(self):
+        path = QFileDialog.getExistingDirectory(self, "Felles databaseoppsett", self.setup_folder_edit.text())
+        if path:
+            self.setup_folder_edit.setText(path)
+
+    def _setup_versions(self):
+        if self._operation_active:
+            return
+        if not self._sync_setup():
+            QMessageBox.warning(self, "Versjoner", self._shared_warning)
+            return
+        try:
+            revisions = profile_store.history(self.settings)
+            options = {**revisions, "Standardoppsett": 0}
+            choice, ok = QInputDialog.getItem(self, "Versjoner", "Gjenopprett oppsett", list(options), 0, False)
+            if not ok:
+                return
+            scope = "for alle i fellesmappen" if self.settings.setup_folder else "lokalt"
+            if QMessageBox.question(self, "Gjenopprett", f"Bruk {choice} {scope}?") != QMessageBox.StandardButton.Yes:
+                return
+            self.settings = profile_store.restore(self.settings, options[choice])
+            self._setup_status()
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Versjoner", str(exc))
 
     def _settings_tab_v2(self) -> QWidget:
         page = QWidget()
@@ -2303,6 +2383,25 @@ class MainWindow(QMainWindow):
             artifact_group,
         ]
 
+        setup = QGroupBox("Felles databaseoppsett")
+        grid = QGridLayout(setup)
+        self.setup_folder_edit = QLineEdit(self.settings.setup_folder)
+        self.setup_folder_edit.setPlaceholderText("Tomt felt gir lokalt oppsett")
+        self.setup_folder_edit.setClearButtonEnabled(True)
+        self.setup_folder_edit.setToolTip("Ny mappe får en kopi av gjeldende søk, bildeutsnitt og trinn.")
+        grid.addWidget(self.setup_folder_edit, 0, 0)
+        browse = QPushButton("Velg mappe")
+        browse.clicked.connect(self._browse_setup)
+        grid.addWidget(browse, 0, 1)
+        self.setup_status = QLabel()
+        self.setup_status.setWordWrap(True)
+        self._setup_status()
+        grid.addWidget(self.setup_status, 1, 0)
+        self.versions_btn = QPushButton("Versjoner…")
+        self.versions_btn.clicked.connect(self._setup_versions)
+        grid.addWidget(self.versions_btn, 1, 1)
+        grid.setColumnStretch(0, 1)
+        layout.addWidget(setup)
         layout.addWidget(local_group)
         layout.addStretch()
         self.settings_scroll.setWidget(settings_content)
@@ -2386,7 +2485,7 @@ class MainWindow(QMainWindow):
             self.run_date.setToolTip("Ingen datert VPM-mappe funnet; velg dato manuelt")
         self.run_date.setEnabled(run_date is None)
 
-    def _choose_review_path(self) -> None:
+    def _choose_review_path(self, changed_input: str | None = None) -> None:
         source = Path(self.input_edit.text())
         if self.result and self._import_ready_draft == self._import_draft() and self.output_label.text():
             self._refresh_import_step()
@@ -2404,7 +2503,7 @@ class MainWindow(QMainWindow):
         previous = self.output_label.text()
         self.output_label.setText(output)
         self.output_label.setToolTip(output)
-        if (self.sender() is self.input_edit or not previous
+        if (changed_input is not None or not previous
                 or sequencing_date_from_path(Path(previous)) != sequencing_date_from_path(Path(output))):
             self._sync_run_date_from_paths()
         self._refresh_import_step()
@@ -2661,6 +2760,7 @@ class MainWindow(QMainWindow):
         report_after_search: list[str] | None = None,
         scope_label: str = "alle pasienter",
         retry_failed_only: bool = False,
+        only_database: str | None = None,
     ) -> None:
         if self._operation_active or not self.result:
             return
@@ -2671,12 +2771,16 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "No sources", "Select at least one evidence source.")
             return
         browser_databases = self._selected_browser_databases()
+        if only_database:
+            if only_database not in browser_databases:
+                return
+            databases = browser_databases = [only_database]
         api_databases: list[str] = []
         completed_sources = _completed_evidence_sources(self.evidence)
         eligible_variants = self._variants_for_search(patient_ids=patient_ids)
         if retry_failed_only:
             retry_pairs = _retryable_source_pairs(
-                eligible_variants, self.evidence, databases
+                eligible_variants, self.evidence, databases, include_misses=bool(only_database)
             )
             completed_sources.difference_update(retry_pairs)
             completed_sources.update(
@@ -2701,6 +2805,7 @@ class MainWindow(QMainWindow):
             )
         if not variants:
             if retry_failed_only:
+                self.status_bar.showMessage("Ingen oppslag å prøve på nytt.", 5000)
                 self._log("Ingen feilede oppslag for valgte pasienter og kilder.")
                 return
             self._show_search_already_complete(databases)
@@ -2923,6 +3028,37 @@ class MainWindow(QMainWindow):
         self._session_controls_changed()
         QMessageBox.critical(self, "Innlogging feilet", message)
         self._session_release_if_stopped(self.browser_thread)
+
+    def _check_sources(self):
+        if self._browser_recovery_blocked() or not self._save_browser_settings():
+            return
+        if not self._sync_setup():
+            QMessageBox.warning(self, "Fellesoppsett", self._shared_warning)
+            return
+        dialog = SourceCheckDialog(self.databases, _review_service(self.settings), self)
+        checked = []
+        dialog.worker.access_checked.connect(self._session_checked)
+        dialog.worker.access_checked.connect(checked.append)
+        dialog.exec()
+        if checked:
+            latest = {item.database: item for item in checked}
+            self._session_check_scope = tuple(self.databases)
+            self._session_check_finished(list(latest.values()))
+        dialog.deleteLater()
+
+    def _export_support_report(self):
+        import json
+        from archer_processor.services import edge_cdp
+
+        path, _ = QFileDialog.getSaveFileName(self, "Teknisk feillogg", "vpm-feillogg.json", "JSON (*.json)")
+        if not path:
+            return
+        report = support_report(self.evidence, self.settings.setup_revision, edge_cdp.last_edge_version)
+        try:
+            Path(path).write_text(json.dumps(report, indent=2), encoding="utf-8")
+            self.status_bar.showMessage("Teknisk feillogg lagret", 4000)
+        except OSError as exc:
+            QMessageBox.warning(self, "Kunne ikke lagre feillogg", str(exc))
 
     def _start_session_check(self) -> None:
         self._check_browser_sessions()
@@ -3302,6 +3438,7 @@ class MainWindow(QMainWindow):
         if outcome.status in {"created", "updated"}:
             self._log(f"Patient workbook ready: {outcome.path}")
         elif outcome.status == "locked":
+            self._queue_locked_save("report", outcome.path)
             self._log(
                 f"Patient workbook locked for {outcome.patient_id}; "
                 "close it in Excel and retry."
@@ -3704,6 +3841,8 @@ class MainWindow(QMainWindow):
                 "WORKBOOK WRITE | status=failed | "
                 f"duration_seconds={duration:.3f} | error_type={type(error).__name__}"
             )
+            if self._is_workbook_lock_error(error) and self.result and not write_again:
+                self._queue_locked_save("workbook", self.result.output_path)
             self._report_workbook_write_error(error, show_errors=False)
         if write_again:
             self._queue_evidence_workbook_write()
@@ -3846,12 +3985,26 @@ class MainWindow(QMainWindow):
         candidate.artifact_rules = manual_artifacts
         candidate.enabled_databases = [name for name, check in self.db_checks.items() if check.isChecked()]
         try:
+            if not silent:
+                candidate = profile_store.connect_folder(candidate, self.setup_folder_edit.text())
+                self._shared_warning = ""
+            elif candidate.setup_folder:
+                try:
+                    candidate = profile_store.refresh_profile(candidate)
+                    self._shared_warning = ""
+                except (ValueError, OSError):
+                    self._shared_warning = "Fellesoppsettet er utilgjengelig eller ugyldig. Bruker siste lokale kopi."
+                    self.status_bar.showMessage(self._shared_warning, 15000)
+                    self._log(self._shared_warning)
             candidate.save()
         except (OSError, ValueError, CredentialStoreError) as exc:
             QMessageBox.warning(self, "Kunne ikke lagre innstillinger", str(exc))
             return False
         previous_root = self.settings.browser_profile_root
         self.settings = candidate
+        if not silent:
+            self.setup_folder_edit.setText(candidate.setup_folder)
+        self._setup_status()
         self._browser_profile_saved(previous_root)
         self._choose_review_path()
         self._update_reference_selection_status()
@@ -3873,26 +4026,76 @@ class MainWindow(QMainWindow):
             patient_id: outcome.status
             for patient_id, outcome in self.report_outcomes.items()
         }
-        self.status_matrix.set_rows(
-            build_patient_status_rows(
-                variants,
-                databases=self.databases,
-                evidence=self.evidence,
-                skipped_keys=set(),
-                search_variants=self._variants_for_search(),
-                report_outcomes=report_statuses,
-                active=self._active_sources,
-                active_keys=self._search_pending_pairs,
-                selected_sources=self._selected_queue_sources(),
-            )
+        selected = self._selected_queue_sources()
+        rows = build_patient_status_rows(
+            variants,
+            databases=self.databases,
+            evidence=self.evidence,
+            skipped_keys=set(),
+            search_variants=self._variants_for_search(),
+            report_outcomes=report_statuses,
+            active=self._active_sources,
+            active_keys=self._search_pending_pairs,
+            selected_sources=selected,
         )
+        view = self.view_choice.currentIndex()
+
+        def missing(row):
+            return sum(len(row.cells[db].missing) for db in selected)
+
+        if view == 3:
+            rows.sort(key=missing, reverse=True)
+        self.status_matrix.set_rows(rows)
+        for i, row in enumerate(rows):
+            issue = any(row.cells[db].coverage in {"yellow", "red"} for db in selected)
+            issue |= row.cells["Report"].state.value in {"retry", "save_pending"}
+            complete = bool(selected) and not missing(row) and not issue
+            self.status_matrix.setRowHidden(i, (view == 1 and complete) or (view == 2 and not issue))
         self._update_priority_controls()
         if hasattr(self, "retry_report_saves_button"):
             self.retry_report_saves_button.setVisible(
                 any(outcome.status == "locked" for outcome in self.report_outcomes.values())
             )
 
-    def _retry_pending_report_saves(self) -> None:
+    def _queue_locked_save(self, kind, path):
+        if not self.result or not path:
+            return
+        path = Path(path)
+        analysis = self.result
+        key = (id(analysis), kind, path)
+        if key in self._pending_saves or self._save_attempts.get(key, 0) >= 3:
+            return
+        try:
+            modified = path.stat().st_mtime_ns if path.exists() else None
+        except OSError:
+            return
+        self._pending_saves.add(key)
+
+        def retry():
+            self._pending_saves.discard(key)
+            if self._closing or self.result is not analysis:
+                return
+            try:
+                if (path.stat().st_mtime_ns if path.exists() else None) != modified:
+                    self._log("Excel-filen er endret. Kontroller filen før manuell lagring.")
+                    return
+            except OSError:
+                return
+            if self._browser_recovery_blocked() or QApplication.activeModalWidget():
+                self._pending_saves.add(key)
+                QTimer.singleShot(12000, retry)
+                return
+            self._save_attempts[key] = self._save_attempts.get(key, 0) + 1
+            if kind == "workbook" and self.workbook_write_pending and analysis.output_path == path:
+                self._waiting_final_workbook = True
+                self._set_busy("Lagrer i Excel")
+                self._queue_evidence_workbook_write()
+            elif kind == "report":
+                self._retry_pending_report_saves(only_path=path)
+
+        QTimer.singleShot(12000, retry)
+
+    def _retry_pending_report_saves(self, checked=False, *, only_path=None) -> None:
         if self._operation_active:
             return
         if self.result is None or self.result.output_path is None:
@@ -3900,7 +4103,7 @@ class MainWindow(QMainWindow):
         locked = {
             patient_id
             for patient_id, outcome in self.report_outcomes.items()
-            if outcome.status == "locked"
+            if outcome.status == "locked" and (only_path is None or outcome.path == only_path)
         }
         if not locked:
             return
@@ -3955,6 +4158,7 @@ class MainWindow(QMainWindow):
             path = self.result.output_path if self.result else None
             self.current_workbook_label.setText(Path(path).name if path else 'Ingen analyse åpnet')
             self.current_workbook_label.setToolTip(str(path) if path else '')
+            self._show_lookup_progress()
         self._refresh_operations_cockpit()
 
 
@@ -3969,6 +4173,21 @@ class MainWindow(QMainWindow):
             if (BrowserReviewService.variant_key(variant), database) not in completed_sources
         }
 
+        self.lookup_progress = RunProgress(self._search_pending_pairs, time.monotonic())
+        self.progress_timer.start()
+
+    def _show_lookup_progress(self):
+        if not self._search_pending_pairs or not self.lookup_progress:
+            return
+        now = time.monotonic()
+        self.current_workbook_label.setText(self.lookup_progress.summary(now))
+        details = self.lookup_progress.details(now)
+        self.current_workbook_label.setToolTip(details)
+        for line in details.splitlines():
+            db, count, _ = line.split(" · ")
+            self.db_checks[db].setText(f"{db} {count}")
+            self.db_checks[db].setToolTip(line)
+
     def _selected_queue_sources(self) -> set[str]:
         if self._operation_active and self._queue_databases:
             return self._queue_databases
@@ -3976,6 +4195,8 @@ class MainWindow(QMainWindow):
 
     def _source_state_changed(self, patient_id: str, database: str, running: bool) -> None:
         pair = (patient_id, database)
+        if self.lookup_progress:
+            self.lookup_progress.source(database, running, time.monotonic())
         if running:
             self._active_sources.add(pair)
         else:
@@ -3983,6 +4204,8 @@ class MainWindow(QMainWindow):
         self._refresh_operations_cockpit()
 
     def _search_evidence_updated(self, evidence: dict) -> None:
+        if self.lookup_progress:
+            self.lookup_progress.record(evidence)
         _merge_evidence_results(self.evidence, evidence)
         self._update_evidence_summary()
 
@@ -4119,6 +4342,13 @@ class MainWindow(QMainWindow):
             self.database_scroll.verticalScrollBar().setValue(0)
 
     def _set_ready(self) -> None:
+        self.progress_timer.stop()
+        for db, checkbox in self.db_checks.items():
+            checkbox.setText(db)
+        if self.lookup_progress and self._search_pending_pairs:
+            now = time.monotonic()
+            self._log(self.lookup_progress.summary(now) + " · " + self.lookup_progress.details(now).replace("\n", " · "))
+            self.lookup_progress = None
         self._operation_active = False
         self._active_sources.clear()
         self._search_pending_pairs.clear()

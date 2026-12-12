@@ -1,0 +1,88 @@
+from PyQt6.QtCore import QThread, pyqtSignal
+from PyQt6.QtWidgets import (QDialog, QHeaderView, QHBoxLayout, QLabel, QPushButton,
+                             QTableWidget, QTableWidgetItem, QVBoxLayout)
+
+from archer_processor.services.browser_review import BrowserReviewCancelled
+from archer_processor.services.browser_sessions import BrowserSessionCheckService
+from archer_processor.services.source_check import check_source
+
+
+class CheckThread(QThread):
+    result = pyqtSignal(int, tuple)
+    access_checked = pyqtSignal(object)
+
+    def __init__(self, sources, review, parent):
+        super().__init__(parent)
+        self.sources = sources
+        self.review = review
+
+    def run(self):
+        self.review.stop_requested = self.isInterruptionRequested
+        access = BrowserSessionCheckService(self.review, settle_timeout_ms=5000)
+        for index, db in enumerate(self.sources):
+            if self.isInterruptionRequested():
+                break
+            self.result.emit(index, ("Tester …", "–", "–"))
+            try:
+                row = check_source(self.review, access, db, on_access=self.access_checked.emit)
+            except BrowserReviewCancelled:
+                break
+            except Exception:
+                row = ("Sjekk Edge", "Ikke fullført", "–")
+            self.result.emit(index, row)
+
+
+class SourceCheckDialog(QDialog):
+    def __init__(self, sources, review, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Test alle kilder")
+        self.resize(645, 330)
+        layout = QVBoxLayout(self)
+        note = QLabel("Faste eksempler i Edge. Oppslag kan bruke kvote. MTBP sjekkes kun for tilgang.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.table = QTableWidget(len(sources), 4)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setHorizontalHeaderLabels(["Kilde", "Tilgang", "Testvariant", "Skjermbilder"])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().hide()
+        layout.addWidget(self.table, 1)
+        for i, name in enumerate(sources):
+            self.table.setItem(i, 0, QTableWidgetItem(name))
+        self.worker = CheckThread(sources, review, self)
+        self.worker.result.connect(self.set_result)
+        self.worker.finished.connect(self.done_testing)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        self.close_btn = QPushButton("Lukk")
+        self.close_btn.clicked.connect(self.reject)
+        self.start_btn = QPushButton("Start test")
+        self.start_btn.clicked.connect(self.start)
+        buttons.addWidget(self.close_btn)
+        buttons.addWidget(self.start_btn)
+        layout.addLayout(buttons)
+
+    def set_result(self, i, row):
+        for col, value in enumerate(row, 1):
+            self.table.setItem(i, col, QTableWidgetItem(value))
+
+    def start(self):
+        self.start_btn.setEnabled(False)
+        self.close_btn.setText("Stopp")
+        for i in range(self.table.rowCount()):
+            self.set_result(i, ("Venter", "–", "–"))
+        self.worker.start()
+
+    def done_testing(self):
+        self.start_btn.setEnabled(True)
+        self.close_btn.setText("Lukk")
+        for i in range(self.table.rowCount()):
+            if self.table.item(i, 1).text() in {"Venter", "Tester …"}:
+                self.set_result(i, ("Avbrutt", "–", "–"))
+
+    def reject(self):
+        if self.worker.isRunning():
+            self.worker.requestInterruption()
+            self.close_btn.setText("Stopper …")
+            return
+        super().reject()

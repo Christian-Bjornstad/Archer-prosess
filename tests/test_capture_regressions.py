@@ -113,3 +113,28 @@ def test_mtbp_crops_only_exact_row_from_saved_patient_capture(tmp_path, ambiguou
     metadata.write_text(json.dumps(geometry))
     with pytest.raises(IncompleteCaptureError):
         service._crop_mtbp_variant_from_report(None, variant, tmp_path, full)
+
+
+def test_clip_on_long_page_only_fetches_selected_region(tmp_path):
+    class Connection:
+        def call(self, method, params=None):
+            if method == "Page.getLayoutMetrics":
+                return {"cssContentSize": {"width":1440,"height":107070}}
+            clip = params["clip"]
+            assert clip["width"] * clip["height"] < 1_000_000
+            assert clip["x"] <= 70 and clip["y"] <= 51000
+            image = Image.new("RGB",(int(clip["width"]),int(clip["height"])),"white")
+            x,y = 70-int(clip["x"]),51000-int(clip["y"])
+            image.paste("red",(x,y,x+800,y+350))
+            stream = io.BytesIO()
+            image.save(stream, format="PNG")
+            return {"data":base64.b64encode(stream.getvalue()).decode()}
+
+    page = object.__new__(EdgeCdpPage)
+    page._connection = Connection()
+    page._evaluate_value = lambda _: {"x":20,"y":50000}
+    output = tmp_path/"clip.png"
+    page.screenshot(path=str(output),clip={"x":50,"y":1000,"width":800,"height":350})
+    with Image.open(output) as image:
+        assert image.size==(800,350)
+        assert image.getextrema()==((255,255),(0,0),(0,0))

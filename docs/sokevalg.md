@@ -17,6 +17,45 @@ lagret. Se også filen og skjermbildet. En startet navigasjon bekrefter ikke
 at nettstedet mottok søket. Det kan mangle historikk i gamle filer. En
 ny kjøring av et uferdig oppslag kan erstatte siste forsøk.
 
+## Felles databaseoppsett
+
+1. Åpne **Innstillinger → Referanselister → Felles databaseoppsett**.
+   Velg en eksisterende mappe, eller skriv hele banen til en ny mappe.
+   Bruk en egen plassering med tilgang for arbeidsgruppen. Velg **Lagre innstillinger**.
+2. VPM oppretter manglende mapper og en undermappe som heter `VPM-oppsett`.
+   Den første filen `00000001.json` er en kopi av gjeldende søkemetoder,
+   bildeutsnitt, strukturkontroller, makrotrinn og valg for informasjonskapsler.
+   Et eksisterende oppsett i mappen lastes inn. Velg samme overordnede mappe
+   på de andre PC-ene. En ny tom mappe får en uavhengig historikk.
+3. Endre og test valgene under **Kilder og søk → Søk og skjermbilder**.
+   **Lagre for alle** skriver en ny versjon i fellesmappen. VPM henter
+   endringer ved oppstart, før redigering, før kildetest og før søk.
+   Pågående søk beholder sin versjon. Fullførte treff beholdes.
+4. Velg **Versjoner** under Innstillinger for å hente tilbake et tidligere
+   oppsett eller standardvalgene. Gjenoppretting lagres som en ny versjon
+   når innholdet endres. Tøm mappefeltet og lagre for å gå tilbake til
+   det personlige oppsettet.
+
+Bruk samme VPM-versjon på alle maskinene og en mappe med felles filsystem
+og fillåsing. Unngå separate synkroniserte kopier. Den som endrer oppsettet
+må ha skrivetilgang. Hvis to brukere redigerer samtidig, avvises en lagring
+som bygger på en utdatert versjon. Åpne søkevalgene på nytt for å se siste
+endring. Ved brutt forbindelse fortsetter søk med siste lokale kopi.
+Redigering av fellesoppsettet venter til mappen er tilgjengelig igjen.
+
+Kontoinformasjon, Edge-profiler, pasientrader, rapporter og bilder følger
+ikke med i oppsettet. Bruk bare faste navn fra nettsiden i trinnene. Teksten
+du skriver i navnefeltet blir delt med alle som bruker mappen.
+
+## Test alle kilder
+
+Velg **Test alle kilder → Start test**. VPM kontrollerer tilgangen i Edge.
+Ved bekreftet tilgang gjør VPM et eksempeloppslag og kontrollerer bildene
+i ClinVar, Franklin, OncoKB og COSMIC. Testen bruker faste eksempler med
+TP53 og BRAF. Ingen rader fra den åpne analysen brukes. Midlertidige
+testbilder slettes. Eksemplene kan belaste kvoten hos leverandøren.
+MTBP får kun tilgangskontroll. Det opprettes ingen testrapport der.
+
 ## Les resultatet i tabellen
 
 Kolonnen **Til søk** viser antallet varianter etter samme filtrering som i
@@ -42,6 +81,27 @@ sammenligne planen og siste registrerte oppslag. Den aktuelle kilden er valgt
 og pasientens varianter står først. Dette endrer ikke avkryssingene for søk.
 Bruk **Sjekk innlogging** for en samlet sjekk eller **Sjekk** under én kilde.
 Oversikten viser hvilke kilder som mangler bekreftelse.
+
+Klikk på en gul eller rød celle for å se hvilke varianter som mangler
+fullstendig treff. Høyreklikk for å prøve manglende oppslag for bare den
+pasienten og kilden. Velg kilden først. Dette kan også prøve «Ingen treff»
+på nytt utenfor MTBP. **Skjul ferdige**, **Feil og mangler** og **Flest mangler**
+endrer visningen. Avkryssinger og søkeutvalg gjelder fortsatt hele tabellen.
+**Klar for vedlegg** betyr at alle valgte kilder har fullstendige treff i
+utvalget. Kontroller innholdet før bruk.
+
+Under søk vises antall behandlede oppslag og et anslag på tiden som gjenstår.
+Hold pekeren over telleren for å se tidsbruk per kilde. Identiske, fullførte
+oppslag med tilgjengelige bilder kan gjenbrukes i samme kjøring, unntatt MTBP.
+Ved midlertidig avbrudd kan VPM prøve de berørte oppslagene på nytt én gang.
+Ved manglende tilgang, brukt kvote eller gjentatte feil kan kilden settes på
+pause. De andre kildene fortsetter. Sjekk innlogging og prøv uferdige på nytt.
+
+Når Excel låser en fil ved bakgrunnslagring, forsøker VPM å lagre igjen
+opptil tre ganger mens analysen er åpen. Hvis filen er endret i mellomtiden,
+må du kontrollere den før manuell lagring. **Avansert → Lagre teknisk feillogg**
+lager en JSON-fil med programversjon, kjent Edge-versjon, oppsettversjon og
+tekniske feilkoder. Den inneholder ingen fritekst fra søk eller feilmeldinger.
 
 ## Standardrekkefølge
 
@@ -88,9 +148,17 @@ Oppslag i appen går via Edge uten nye database-API-er.
    til VPM. **Avbryt** forkaster hele den pågående redigeringen i Edge.
 5. **Test oppsett** åpner eksempelet på nytt, utfører trinnene og prøver
    bildene. Testbildene slettes. Se etter feil og bruk **Lagre valg**.
-   Valgene huskes for denne brukeren og brukes ved neste uferdige oppslag.
+   Ved fellesoppsett heter knappen **Lagre for alle**. Valgene brukes ved neste uferdige oppslag.
    Kontroller første vedlegg. Et godkjent testbilde bekrefter ikke at
    alt relevant innhold er med på alle variantsider.
+
+Velg et lagret bilde og **Trinn**. Dra trinnene i ønsket rekkefølge eller
+bruk pilene. Velg **Åpne**, **Lukk**, **Fane** eller **Vent på** og skriv
+navnet slik det står på nettsiden. Velg **Oppdater** eller **Legg til**.
+**Hvis synlig** hopper over et felt som mangler. Flere like knapper stopper
+fortsatt trinnet. **Av** beholder trinnet uten å kjøre det. **Test trinn**
+kjører eksempelet frem til og med markert trinn. Velg **Bruk trinn**, test
+hele oppsettet og lagre.
 
 For å bytte ett utsnitt velger du bildenummeret og **Rediger i Edge**.
 **Fjern trinn** sletter handlingene for dette bildet. **Fjern** sletter
@@ -141,8 +209,9 @@ innlogging, skjemaer eller knapper. Slike endringer kan kreve teknisk hjelp.
 3. Mottakeren kan eksportere sitt gamle oppsett først. **Importer oppsett**
    viser hva som vil erstatte valgene for alle kildene. Kontroller avsender,
    kilder og bilder. Eldre oppsettsfiler har ingen egne trinn. Kjør
-   **Test oppsett** for hver endret kilde. **Lagre valg** aktiverer oppsettet lokalt. Lukk uten
-   lagring for å forkaste endringen. Senere endringer synkroniseres ikke.
+   **Test oppsett** for hver endret kilde. **Lagre valg** aktiverer oppsettet
+   lokalt. **Lagre for alle** deler det importerte oppsettet i aktiv fellesmappe.
+   Lukk uten lagring for å forkaste endringen.
 
 ## Lokal utprøving på Windows
 

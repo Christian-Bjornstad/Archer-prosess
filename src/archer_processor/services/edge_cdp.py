@@ -22,6 +22,9 @@ import websocket
 from PIL import Image
 
 
+last_edge_version = ""
+
+
 class EdgeCdpError(RuntimeError):
     """Microsoft Edge or its local DevTools connection failed."""
 
@@ -240,6 +243,9 @@ class EdgeCdpContext:
                 port = _read_devtools_active_port(port_file)
                 endpoint = f"http://127.0.0.1:{port}"
                 browser_version = _http_json(f"{endpoint}/json/version", timeout=1)
+                global last_edge_version
+                match = re.search(r"(?:Edg|Edge)/([0-9.]+)", str(browser_version.get("Browser", "")))
+                last_edge_version = match.group(1) if match else ""
                 context = cls(process, endpoint, profile_directory)
                 pages = context.pages
                 if not pages:
@@ -649,13 +655,26 @@ class EdgeCdpPage:
                 "height": max(1, float(clip["height"])),
                 "scale": 1,
             }
+            # Large records can exceed 100 million pixels. Bound the CDP
+            # capture before encoding and retain a small margin for rounding.
+            bounds = params["clip"]
+            if bounds["width"] * bounds["height"] > 8_000_000 or bounds["height"] > 16000:
+                for axis, dim in (("x", "width"), ("y", "height")):
+                    start = max(0, math.floor(crop_box[axis]) - 8)
+                    end = min(bounds[dim], math.ceil(crop_box[axis] + crop_box[dim]) + 8)
+                    if end <= start:
+                        raise EdgeCdpError("Screenshot target lies outside the document.")
+                    bounds[axis] = start
+                    bounds[dim] = end - start
+                    crop_box[axis] -= start
+                if bounds["width"] * bounds["height"] > 32_000_000:
+                    raise EdgeCdpError("Utsnittet er for stort. Velg et mindre område.")
         result = self._connection.call("Page.captureScreenshot", params)
         output = Path(path)
         output.parent.mkdir(parents=True, exist_ok=True)
         data = base64.b64decode(result["data"])
         if clip:
-            # Keep the browser capture at document origin, then account for
-            # browser zoom / device scaling using actual image dimensions.
+            # Account for browser zoom and device scaling using the actual image.
             with Image.open(io.BytesIO(data)) as source:
                 sx = source.width / params["clip"]["width"]
                 sy = source.height / params["clip"]["height"]

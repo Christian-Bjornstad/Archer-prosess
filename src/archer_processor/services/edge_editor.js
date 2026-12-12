@@ -105,8 +105,8 @@
   }
   function refresh() {
     const layout = boxes(), parts = keys.map(k=>layout.get(k));
-    const names = {open:"Åpne",close:"Lukk",tab:"Fane"};
-    list.textContent = steps.map(([kind,label],i)=>(i+1)+". "+names[kind]+" · "+label).join("\n");
+    const names = {open:"Åpne",close:"Lukk",tab:"Fane",wait:"Vent på"};
+    list.textContent = steps.map(([kind,label],i)=>(i+1)+". "+((kind.startsWith("off:")?"Av · ":kind.startsWith("maybe:")?"Hvis synlig · ":"")+names[kind.split(":").pop()])+" · "+label).join("\n");
     list.hidden = !steps.length;
     cookie.textContent = reject ? "Avvis valgfrie · aktiv" : "Avvis valgfrie informasjonskapsler";
     let ok = false;

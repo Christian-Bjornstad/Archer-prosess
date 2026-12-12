@@ -38,6 +38,9 @@ class AppSettings:
     browser_profile_root: str = ""
     mtbp_timeout_minutes: int = 20
     search_included_only: bool = True
+    setup_folder: str = ""
+    setup_revision: int = 0
+    setup_digest: str = ""
     search_preferences: dict[str, str] = field(default_factory=dict)
     edge_actions: dict[str, dict] = field(default_factory=dict)
     capture_signatures: dict[str, str] = field(default_factory=dict)

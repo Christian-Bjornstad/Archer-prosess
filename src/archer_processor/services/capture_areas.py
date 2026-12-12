@@ -160,6 +160,14 @@ def capture_selected(page: Any, database: str, keys: list[str], path: Path,
         if page.url != url or checked_clip() != clip:
             raise ValueError("Innholdet flyttet seg under opptaket. Prøv igjen.")
         validation = validator(temporary)
+        if not validation.valid and validation.reason == "low_content" and hasattr(page, "wait_for_timeout"):
+            page.wait_for_timeout(1500)
+            if page.url != url or checked_clip() != clip:
+                raise LayoutChanged("Siden flyttet seg før nytt opptak.")
+            page.screenshot(path=str(temporary), clip=clip)
+            if page.url != url or checked_clip() != clip:
+                raise LayoutChanged("Siden flyttet seg under nytt opptak.")
+            validation = validator(temporary)
         if not validation.valid:
             raise IncompleteCaptureError(validation)
         temporary.replace(path)

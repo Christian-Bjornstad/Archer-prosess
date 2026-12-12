@@ -84,6 +84,7 @@ class StatusCell:
     label: str
     detail: str = ""
     coverage: str = ""
+    missing: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,6 +164,7 @@ def build_patient_status_rows(
         for database in databases:
             states: list[CellState] = []
             details: list[str] = []
+            missing = []
             hits = attempted = 0
             layout_warning = False
             for variant in wanted:
@@ -193,6 +195,7 @@ def build_patient_status_rows(
                 ):
                     state = CellState.RUNNING
                 states.append(state)
+                lookup = ""
                 if item is not None:
                     attempted += 1
                     lookup = item.status
@@ -206,6 +209,8 @@ def build_patient_status_rows(
                     details.append("This source is not selected for the current search.")
                 else:
                     details.append(f"{variant.display_name} · {STATE_LABELS[state]}")
+                if lookup != "found" or state != CellState.COMPLETE:
+                    missing.append(variant.display_name)
             state = max(states, key=STATE_PRIORITY.get, default=CellState.SKIPPED)
             counts = Counter(states)
             label = STATE_LABELS[state]
@@ -233,7 +238,7 @@ def build_patient_status_rows(
                 for item_state, count in counts.items()
             )
             scope = f"{total} til søk · {excluded} utelatt"
-            cells[database] = StatusCell(state, label, "\n".join([scope, summary, *details]), coverage)
+            cells[database] = StatusCell(state, label, "\n".join([scope, summary, *details]), coverage, tuple(missing))
 
         report_state = {
             "created": CellState.REPORT_SAVED,
@@ -241,6 +246,9 @@ def build_patient_status_rows(
             "locked": CellState.SAVE_PENDING,
             "failed": CellState.RETRY,
         }.get(report_outcomes.get(patient_id, ""), CellState.NOT_READY)
-        cells["Report"] = StatusCell(report_state, STATE_LABELS[report_state])
+        required = set(databases) if selected_sources is None else set(databases) & selected_sources
+        ready = bool(required and total and all(cells[db].coverage == "green" for db in required))
+        label = "Klar for vedlegg" if ready and report_state == CellState.NOT_READY else STATE_LABELS[report_state]
+        cells["Report"] = StatusCell(report_state, label)
         rows.append(PatientStatusRow(patient_id, total, cells))
     return rows

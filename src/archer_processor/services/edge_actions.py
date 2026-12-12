@@ -11,7 +11,10 @@ from .capture_areas import EXAMPLES, LayoutChanged, area_slots, check_record_url
 _ACTIONS = Path(__file__).with_name("edge_controls.js").read_text(encoding="utf-8")
 MAX_STEPS = 6
 _LABEL = re.compile(r"[\wÆØÅæøå][\w .,:()&/+'’–-]{0,69}")
-ACTION_NAMES = {"open": "Åpne", "close": "Lukk", "tab": "Fane"}
+BASE_ACTIONS = {"open": "Åpne", "close": "Lukk", "tab": "Fane", "wait": "Vent på"}
+ACTION_NAMES = {prefix + key: title + name
+                for prefix, title in [("", ""), ("off:", "Av · "), ("maybe:", "Hvis synlig · ")]
+                for key, name in BASE_ACTIONS.items()}
 
 
 def valid_steps(steps):
@@ -71,12 +74,20 @@ def run_steps(page, database, url, steps, cancelled=lambda: False):
     check_record_url(database, url)
     if not valid_steps(steps):
         raise ValueError("Ugyldige bildetrinn.")
-    for number, step in enumerate(steps, 1):
+    skipped = []
+    for number, (command, label) in enumerate(steps, 1):
+        mode, _, action = command.rpartition(":")
+        if mode == "off":
+            continue
+        step = [action, label]
         clicked = False
         for _ in range(20):
             if cancelled():
                 raise InterruptedError("Avbrutt")
             status = _run(page, url, "check" if clicked else "apply", step)
+            if status == "missing" and mode == "maybe" and not clicked and page.url == url:
+                skipped.append(number)
+                status = "ready"
             if status == "ready":
                 break
             if status not in ("missing", "clicked", "waiting"):
@@ -89,6 +100,8 @@ def run_steps(page, database, url, steps, cancelled=lambda: False):
             page.wait_for_timeout(350)
             if _run(page, url, "check", step) != "ready":
                 raise LayoutChanged(f"Trinn {number} · «{step[1]}» endret seg.")
+
+    return skipped
 
 
 def install_editor(page, url, database, number, keys, steps, reject, notice="", more=False):
@@ -140,7 +153,7 @@ def _check_image(page, database, url, keys, signature, number):
         capture_selected(page, database, keys, target, validate_capture, signature)
 
 
-def example_session(profile, database, areas, signatures, options, index, cancelled, *, test=False):
+def example_session(profile, database, areas, signatures, options, index, cancelled, *, test=False, through=None):
     """Record one frame or exercise the complete pipeline without patient data."""
     from .capture_areas import (areas_for, prepare_example, read_sections, structure_signature,
                                 valid_areas, area_clip)
@@ -167,7 +180,11 @@ def example_session(profile, database, areas, signatures, options, index, cancel
                     if cancelled():
                         raise InterruptedError("Avbrutt")
                     try:
-                        run_steps(page, database, url, steps.get(str(i + 1), []), cancelled)
+                        commands = steps.get(str(i + 1), [])
+                        if through is not None and index == i:
+                            skipped = run_steps(page, database, url, commands[:through], cancelled)
+                            return "Ikke synlig · hoppet over" if through in skipped else f"Trinn {through} OK"
+                        run_steps(page, database, url, commands, cancelled)
                         if test:
                             if reject:
                                 reject_optional(page, database)

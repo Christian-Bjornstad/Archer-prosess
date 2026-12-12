@@ -157,3 +157,67 @@ def test_matrix_counts_requested_rows_only_even_with_shared_key(qt_app, tmp_path
     assert matrix.item(0, 1).text() == "2"
     assert matrix.item(0, column).background().color().name() != "#d8f3e2"
     window.close()
+
+
+def test_view_filters_keep_patient_scope_and_missing_details(qt_app,tmp_path):
+    window = loaded_window(tmp_path)
+    for db, checkbox in window.db_checks.items():
+        checkbox.setChecked(db == "Franklin")
+    first, second = window.result.variants
+    window.evidence = {f"{v.sample}|{v.hgvsc}":[DatabaseEvidence("Franklin",status)]
+                       for v,status in [(first,"found"),(second,"not_found")]}
+    window._refresh_operations_cockpit()
+    matrix = window.status_matrix
+    matrix.set_selected_patients(["DEMO-1"])
+    window.view_choice.setCurrentText("Skjul ferdige")
+    assert matrix.isRowHidden(0) and not matrix.isRowHidden(1)
+    assert matrix.selected_patients() == ["DEMO-1"]
+    assert matrix.item(0, matrix.columnCount()-1).text() == "Klar for vedlegg"
+    window.view_choice.setCurrentText("Flest mangler")
+    assert matrix.item(0,0).text() == "DEMO-2"
+    assert matrix.patient_details("DEMO-2").cells["Franklin"].missing == (second.display_name,)
+    assert matrix.selected_patients() == ["DEMO-1"]
+    window.close()
+
+
+def test_click_retry_scoped_to_one_source(qt_app, tmp_path, monkeypatch):
+    window = loaded_window(tmp_path)
+    v = window.result.variants[0]
+    window.evidence = {f"{v.sample}|{v.hgvsc}":[DatabaseEvidence("Franklin","not_found")]}
+    window._refresh_operations_cockpit()
+    calls = []
+    monkeypatch.setattr(window,"_start_database_search",lambda **kwargs: calls.append(kwargs))
+    def retry(dialog):
+        assert "Franklin" in dialog.retry_button.text()
+        assert dialog.retry_button.isEnabled()
+        dialog.retry_button.click()
+        return 1
+    monkeypatch.setattr(PatientDetailsDialog,"exec",retry)
+    window._show_patient_details("DEMO-1","Franklin")
+    assert calls == [dict(patient_ids={"DEMO-1"},retry_failed_only=True,only_database="Franklin")]
+    window.close()
+
+
+def test_delayed_excel_retry_stops_after_file_or_analysis_changes(qt_app, tmp_path, monkeypatch):
+    from archer_processor.gui import app
+    window = loaded_window(tmp_path)
+    queue, writes = [], []
+    path = window.result.output_path
+    window.workbook_write_pending = True
+    monkeypatch.setattr(app.QTimer, "singleShot", lambda delay, fn:queue.append(fn))
+    monkeypatch.setattr(window, "_queue_evidence_workbook_write", lambda:writes.append(path))
+    window._queue_locked_save("workbook", path)
+    path.write_bytes(b"changed by another user")
+    queue.pop()()
+    assert not writes
+    window._queue_locked_save("workbook", path)
+    window._queue_locked_save("workbook", path)
+    assert len(queue)==1
+    queue.pop()()
+    assert writes == [path]
+    window._set_ready()
+    window._queue_locked_save("workbook", path)
+    window.result = None
+    queue.pop()()
+    assert writes == [path]
+    window.close()

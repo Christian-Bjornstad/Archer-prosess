@@ -227,3 +227,29 @@ def test_observed_change_comes_from_matched_record(tmp_path):
     page.text = "GENE K4*\nVariant Overview\nOncogenicity\nUnknown"
     result = service._capture_result("OncoKB", example(), page, tmp_path)
     assert "GENE K4*" in observed_identity(result)
+
+
+def test_blank_custom_frame_waits_and_checks_identity_again(tmp_path):
+    service = BrowserReviewService(capture_areas={"ClinVar":["#title"]})
+    page = RecordPage()
+    waited = []
+    page.wait_for_timeout = waited.append
+    def capture(path,clip):
+        if not waited:
+            Image.new("RGB",(600,300),"white").save(path)
+        else:
+            RecordPage.screenshot(page,path=path,clip=clip)
+    page.screenshot = capture
+    result = service._lookup_clinvar_variant(page,example(),tmp_path)
+    assert result.status == "found"
+    assert waited and len(page.images) == 1
+
+
+def test_default_clinvar_capture_failure_reports_first_frame(tmp_path, monkeypatch):
+    service = BrowserReviewService()
+    def fail(*args, **kwargs):
+        raise RuntimeError("missing summary")
+    monkeypatch.setattr(service, "_capture_clinvar_result",fail)
+    result = service._lookup_clinvar_variant(RecordPage(), example(), tmp_path)
+    assert result.status == "partial_capture" and result.raw["failed_frame"] == 1
+    assert result.raw["lookup_status"] == "found"
