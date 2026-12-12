@@ -35,6 +35,7 @@ from archer_processor.services.evidence_audit import (
     persist_evidence_result,
     write_evidence_audit,
 )
+from archer_processor.services.edge_actions import reject_optional, run_steps, valid_actions
 from archer_processor.services.browser_popups import dismiss_known_overlays, dismiss_franklin_onboarding
 from archer_processor.services.capture_validation import (
     CaptureValidation,
@@ -138,6 +139,7 @@ class BrowserReviewService:
         pause_wait: Callable[[], None] | None = None,
         browser_background: bool = True,
         search_preferences: dict[str, str] | None = None,
+        edge_actions: dict[str, dict] | None = None,
         capture_signatures: dict[str, str] | None = None,
         capture_areas: dict[str, list[str]] | None = None,
         capture_validator: Callable[[Path], CaptureValidation] = validate_capture,
@@ -172,6 +174,9 @@ class BrowserReviewService:
         self.capture_signatures = dict(capture_signatures or {})
         if not valid_areas(self.capture_areas) or not valid_signatures(self.capture_signatures, self.capture_areas):
             raise ValueError("Ugyldig bildeutsnitt.")
+        self.edge_actions = deepcopy(edge_actions or {})
+        if not valid_actions(self.edge_actions, self.capture_areas):
+            raise ValueError("Ugyldige trinn for Edge.")
         self.search_preferences = dict(search_preferences or {})
         if not valid_preferences(self.search_preferences):
             raise ValueError("Ugyldig søkevalg.")
@@ -225,7 +230,8 @@ class BrowserReviewService:
     def query_plan(self, database: str, variant: VariantRecord) -> list[str]:
         """Ordered candidates shared by the local preview and the Edge workers."""
         self._validate_database(database)
-        choice = self.search_preferences.get(preference_key(database, variant))
+        key = preference_key(database, variant)
+        choice = self.search_preferences.get(key)
         if database == "COSMIC":
             identifiers = _cosmic_identifiers(variant.cosmic_id)
             if choice:
@@ -247,20 +253,27 @@ class BrowserReviewService:
         transcript = variant.hgvsc.strip()
         if database == "ClinVar":
             queries = _clinvar_queries(variant)
-            preferred = {
+            methods = {
                 "protein": _clinvar_protein_query(variant),
                 "gene_cdna": f"{gene} {cdna}" if gene and cdna else "",
                 "transcript": transcript,
                 "allele": _clinvar_allele_query(variant),
-            }.get(choice)
+                "position": next((q for q in queries if q.endswith("[chrpos37]")), ""),
+            }
         else:
             queries = _franklin_queries(variant)
-            preferred = {
+            methods = {
                 "genomic": next((q for q in queries if q.startswith("chr")), ""),
                 "transcript": transcript if ":" in transcript else "",
                 "gene_cdna": f"{gene}:{cdna}" if gene and cdna else "",
-            }.get(choice)
-        return list(dict.fromkeys([preferred, *queries])) if preferred else queries
+            }
+        order = [choice, self.search_preferences.get(key + ":next")]
+        preferred = [methods[method] for method in order if method and methods[method]]
+        return list(dict.fromkeys([*preferred, *queries]))
+
+    def _apply_cookie_rule(self, page: Any, database: str) -> None:
+        if self.edge_actions.get(database, {}).get("reject"):
+            reject_optional(page, database)
 
     def query_url(self, database: str, variant: VariantRecord) -> str:
         candidates = self.query_plan(database, variant)
@@ -726,7 +739,11 @@ class BrowserReviewService:
             timeout=self.navigation_timeout_ms,
         )
         try:
+            self._apply_cookie_rule(page, "OncoKB")
             self._wait_for_oncokb_result(page)
+        except LayoutChanged as exc:
+            return DatabaseEvidence("OncoKB", "layout_changed", str(exc), url=page.url,
+                                    raw={"layout_warning": str(exc)})
         except ProviderLookupError as exc:
             return DatabaseEvidence(
                 "OncoKB", exc.kind.value, str(exc), accession=_review_query(variant),
@@ -958,6 +975,7 @@ class BrowserReviewService:
                     wait_until="domcontentloaded",
                     timeout=self.navigation_timeout_ms,
                 )
+                self._apply_cookie_rule(page, "COSMIC")
                 dismiss_known_overlays(page)
                 if self._login_required("COSMIC", page.url):
                     return DatabaseEvidence(
@@ -969,6 +987,7 @@ class BrowserReviewService:
                     )
                 try:
                     self._resolve_cosmic_mutation_page(page, variant)
+                    self._apply_cookie_rule(page, "COSMIC")
                     dismiss_known_overlays(page)
                     if self._login_required("COSMIC", page.url):
                         raise ProviderLookupError(ProviderFailureKind.LOGIN_REQUIRED, "COSMIC session expired.")
@@ -1008,6 +1027,9 @@ class BrowserReviewService:
                         url=page.url,
                         raw={"failure_kind": exc.kind.value, **exc.diagnostics, **diagnostic},
                     )
+            except LayoutChanged as exc:
+                return DatabaseEvidence("COSMIC", "layout_changed", str(exc), url=page.url,
+                                        raw={"layout_warning": str(exc)})
             except Exception as exc:
                 if attempt == 1 or not _transient_browser_failure(exc):
                     raise
@@ -1286,6 +1308,9 @@ class BrowserReviewService:
         rejected: list[dict[str, str]] = []
         try:
             result = self._resolve_clinvar_queries(page, variant, artifact_directory, attempts, rejected)
+        except LayoutChanged as exc:
+            result = DatabaseEvidence("ClinVar", "layout_changed", str(exc), url=page.url,
+                                      raw={"layout_warning": str(exc)})
         except Exception as exc:
             result = DatabaseEvidence(
                 "ClinVar", "error", f"ClinVar website lookup failed: {exc}",
@@ -1314,6 +1339,7 @@ class BrowserReviewService:
                 wait_until="domcontentloaded",
                 timeout=self.navigation_timeout_ms,
             )
+            self._apply_cookie_rule(page, "ClinVar")
             try:
                 body_text, links = self._wait_for_clinvar_result(page)
             except TimeoutError as exc:
@@ -1391,6 +1417,8 @@ class BrowserReviewService:
                 evidence.status = "partial_capture"
                 evidence.raw["lookup_status"] = "found"
                 evidence.raw["failure_stage"] = "capture"
+                if isinstance(exc, LayoutChanged):
+                    evidence.raw["layout_warning"] = str(exc)
                 evidence.summary = f"ClinVar-varianten ble kontrollert, men bildet mangler. {exc}"
                 return evidence
             captured.raw["query_attempts"] = list(attempts)
@@ -1491,6 +1519,15 @@ class BrowserReviewService:
                 if evidence.url != page.url:
                     raise ValueError("Resultatsiden har endret seg etter variantkontrollen.")
                 slot = area_slots(evidence.database)[index - 1]
+                options = self.edge_actions.get(evidence.database, {})
+                steps = options.get("steps", {}).get(str(index), [])
+                run_steps(page, evidence.database, evidence.url, steps, self.stop_requested)
+                if steps:
+                    evidence.raw.setdefault("capture_steps", {})[str(index)] = steps
+                if options.get("reject"):
+                    reject_optional(page, evidence.database)
+                if page.url != evidence.url:
+                    raise LayoutChanged("Kilden byttet variant under opptaket.")
                 capture_selected(page, evidence.database, keys, target, self.capture_validator,
                                  self.capture_signatures.get(slot, ""))
             except Exception as exc:
@@ -1520,6 +1557,7 @@ class BrowserReviewService:
         page: Any,
         artifact_directory: Path,
     ) -> DatabaseEvidence:
+        self._apply_cookie_rule(page, "ClinVar")
         if "ClinVar" in self.capture_areas:
             return self._capture_chosen_area(page, variant, api_evidence, artifact_directory)
         title = page.locator("main div.functions-container")
@@ -1651,6 +1689,7 @@ class BrowserReviewService:
             )
 
         base_path = self._screenshot_path(artifact_directory, "COSMIC", variant)
+        self._apply_cookie_rule(page, "COSMIC")
         custom = "COSMIC" in self.capture_areas
         if not custom:
             overview = self._cosmic_section(page, "Overview")
@@ -1919,6 +1958,7 @@ class BrowserReviewService:
                 wait_until="domcontentloaded",
                 timeout=self.navigation_timeout_ms,
             )
+            self._apply_cookie_rule(page, "Franklin")
             dismiss_known_overlays(page)
             stage = "waiting for the Franklin search input"
             dismiss_franklin_onboarding(page)
@@ -3325,6 +3365,7 @@ class BrowserReviewService:
         page: Any,
         artifact_directory: Path,
     ) -> DatabaseEvidence:
+        self._apply_cookie_rule(page, database)
         dismiss_known_overlays(page)
         if database == "OncoKB":
             self._reject_oncokb_cookies(page)

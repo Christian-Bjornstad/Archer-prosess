@@ -11,6 +11,7 @@ from archer_processor.core.rules import artifact_filter_rules, legacy_artifact_r
 from archer_processor.services import credentials
 from archer_processor.services.capture_areas import valid_areas, valid_signatures
 from archer_processor.services.search_options import valid_preferences
+from archer_processor.services.edge_actions import valid_actions
 
 
 @dataclass(slots=True)
@@ -38,6 +39,7 @@ class AppSettings:
     mtbp_timeout_minutes: int = 20
     search_included_only: bool = True
     search_preferences: dict[str, str] = field(default_factory=dict)
+    edge_actions: dict[str, dict] = field(default_factory=dict)
     capture_signatures: dict[str, str] = field(default_factory=dict)
     capture_areas: dict[str, list[str]] = field(default_factory=dict)
     gnomad_dataset: str = "gnomad_r2_1"
@@ -130,6 +132,11 @@ class AppSettings:
                 settings.capture_signatures = {}
                 settings.capture_areas = {}
                 warnings.append("Ugyldig strukturkontroll. Kontroller bildeutsnittene på nytt.")
+            if not valid_actions(settings.edge_actions, settings.capture_areas):
+                settings.edge_actions = {}
+                settings.capture_areas = {}
+                settings.capture_signatures = {}
+                warnings.append("Ugyldige Edge-trinn. Kontroller bildeoppsettet.")
             settings.load_warnings = warnings
         except Exception:
             settings = cls()
@@ -206,9 +213,11 @@ class AppSettings:
             pass
         return settings
 
-    def save(self) -> None:
+    def save(self, *, update_credentials: bool = True) -> None:
         if not valid_areas(self.capture_areas) or not valid_signatures(self.capture_signatures, self.capture_areas):
             raise ValueError("Ugyldig bildeutsnitt. Velg utsnitt på nytt.")
+        if not valid_actions(self.edge_actions, self.capture_areas):
+            raise ValueError("Ugyldig oppsett for Edge.")
         if not valid_preferences(self.search_preferences):
             raise ValueError("Ugyldig søkevalg. Gjenopprett standardvalgene.")
         self.browser_profile_root = self.normalize_browser_profile_root(self.browser_profile_root)
@@ -225,10 +234,11 @@ class AppSettings:
                 data.pop(item.name, None)
         # A managed credential store can reject a save. Keep the previous
         # configuration until every password has been accepted.
-        credentials.save_password("OncoKB", self.oncokb_email, self.oncokb_password)
-        credentials.save_password("COSMIC", self.cosmic_email, self.cosmic_password)
-        credentials.save_password("Franklin", self.franklin_email, self.franklin_password)
-        credentials.save_password("MTBP", self.mtbp_email, self.mtbp_password)
+        if update_credentials:
+            credentials.save_password("OncoKB", self.oncokb_email, self.oncokb_password)
+            credentials.save_password("COSMIC", self.cosmic_email, self.cosmic_password)
+            credentials.save_password("Franklin", self.franklin_email, self.franklin_password)
+            credentials.save_password("MTBP", self.mtbp_email, self.mtbp_password)
         temporary = path.with_suffix(".json.tmp")
         temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
         temporary.replace(path)

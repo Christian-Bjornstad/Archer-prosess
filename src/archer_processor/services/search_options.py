@@ -10,6 +10,7 @@ PREFERENCES = {
         "gene_cdna": "Gen og cDNA-endring",
         "protein": "Gen og enkel proteinendring",
         "allele": "Kromosom, posisjon og alleler (GRCh37)",
+        "position": "Gen og posisjon (GRCh37)",
     },
     "Franklin": {
         "gene_cdna": "Gen og cDNA-endring",
@@ -35,8 +36,16 @@ def preference_key(database: str, variant: VariantRecord) -> str:
 
 
 def valid_preferences(values: object) -> bool:
-    return isinstance(values, dict) and all(
-        isinstance(key, str) and isinstance(value, str)
-        and value in PREFERENCES.get(key.removesuffix(":dup"), {})
-        for key, value in values.items()
-    )
+    if not isinstance(values, dict):
+        return False
+    for key, value in values.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            return False
+        primary = key.removesuffix(":next")
+        database = primary.removesuffix(":dup")
+        if value not in PREFERENCES.get(database, {}):
+            return False
+        if primary != key and (database not in {"ClinVar", "Franklin"}
+                               or primary not in values or values[primary] == value):
+            return False
+    return True

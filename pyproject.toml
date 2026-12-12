@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "archer-prosess"
-version = "0.2.0.dev2"
+version = "0.2.0.dev3"
 description = "Clinical desktop workstation for somatic VPM variant interpretation"
 readme = "README.md"
 license = "GPL-3.0-only"
@@ -37,7 +37,7 @@ vpm-tolkning = "archer_processor.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"archer_processor" = ["assets/*.png", "assets/*.ico"]
+"archer_processor" = ["assets/*.png", "assets/*.ico", "services/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

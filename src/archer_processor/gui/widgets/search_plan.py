@@ -8,7 +8,7 @@ from pathlib import Path
 from PyQt6.QtCore import QRectF, QSignalBlocker, QThread, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox,
+    QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox,
     QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -18,6 +18,7 @@ from archer_processor.services.browser_review import BrowserReviewService
 from archer_processor.services.capture_areas import (
     EXAMPLES, MAX_AREAS, area_clip, area_slots, areas_for, preview_sections, structure_signature,
 )
+from archer_processor.services.edge_actions import ACTION_NAMES, example_session
 from archer_processor.services.credentials import CredentialStoreError
 from archer_processor.services.search_options import PREFERENCES, preference_key
 from archer_processor.services.settings import AppSettings
@@ -94,7 +95,7 @@ def observed_identity(item):
 
 def attempt_text(item: DatabaseEvidence | None) -> str:
     if item is None:
-        return "Ingen lagrede forsøk for denne varianten og kilden."
+        return "Ingen tidligere søk."
     raw = item.raw
     attempts = raw.get("query_attempts")
     if item.database == "MTBP" and "clicked_queries" in raw:
@@ -132,7 +133,11 @@ def attempt_text(item: DatabaseEvidence | None) -> str:
     if raw.get("capture_area"):
         for i, keys in enumerate(raw.get("capture_areas") or [raw["capture_area"]], 1):
             lines.append(f"Utsnitt {i} · {keys}")
-    lines.extend(["", item.status, item.summary])
+    status = {"found": "Treff", "not_found": "Ingen treff", "partial_capture": "Ufullstendig bilde",
+              "identity_mismatch": "Variantavvik", "layout_changed": "Sjekk nettsiden",
+              "login_required": "Logg inn", "manual_review": "Manuell vurdering",
+              "timeout": "Tidsavbrudd", "error": "Feil"}.get(item.status, item.status)
+    lines.extend(["", status, item.summary])
     return "\n".join(lines).strip()
 
 
@@ -287,16 +292,28 @@ class AreaPicker(QDialog):
 
 
 class PreviewThread(QThread):
-    def __init__(self, profile: Path, database: str, parent):
+    def __init__(self, profile: Path, database: str, parent, mode="preview"):
         super().__init__(parent)
+        self.mode = mode
+        self.areas = deepcopy(parent.areas)
+        self.signatures = dict(parent.signatures)
+        self.options = deepcopy(parent.actions.get(database, {}))
+        self.index = parent.slot_choice.currentIndex()
         self.profile = profile
         self.database = database
         self.error = ""
         self.result = None
+        self.cancelled = False
 
     def run(self):
         try:
-            self.result = preview_sections(self.profile, self.database, self.isInterruptionRequested)
+            if self.mode == "preview":
+                self.result = preview_sections(self.profile, self.database, self.isInterruptionRequested,
+                                               reject=self.options.get("reject", False))
+            else:
+                self.result = example_session(self.profile, self.database, self.areas, self.signatures,
+                                              self.options, self.index, self.isInterruptionRequested,
+                                              test=self.mode == "test")
         except Exception as exc:
             self.error = str(exc)
 
@@ -307,7 +324,7 @@ class SearchPlanDialog(QDialog):
                  excluded: set[str] | None = None, selected: set[str] | None = None):
         super().__init__(parent)
         self.setWindowTitle("Søk og skjermbilder")
-        self.resize(850, 570)
+        self.resize(890, 586)
         self.settings = settings
         self.evidence = evidence
         self.excluded = excluded or set()
@@ -315,10 +332,11 @@ class SearchPlanDialog(QDialog):
         self.preferences = dict(settings.search_preferences)
         self.areas = deepcopy(settings.capture_areas)
         self.signatures = dict(settings.capture_signatures)
+        self.actions = deepcopy(settings.edge_actions)
         self.worker = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(18, 16, 18, 16)
-        outer.setSpacing(10)
+        outer.setSpacing(7)
         header = QGridLayout()
         self.database = QComboBox()
         self.database.addItems(PREFERENCES)
@@ -334,12 +352,18 @@ class SearchPlanDialog(QDialog):
             combo.setAccessibleName(title)
             header.addWidget(combo, 1, col)
         header.addWidget(self.scope, 2, 0)
-        header.addWidget(self.choice, 2, 1)
+        order = QHBoxLayout()
+        self.next_choice = QComboBox()
+        self.next_choice.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.choice.setAccessibleName("Første søk")
+        self.next_choice.setAccessibleName("Andre søk")
+        order.addWidget(self.choice, 1)
+        self.then_label = label("Deretter")
+        order.addWidget(self.then_label)
+        order.addWidget(self.next_choice, 1)
+        header.addLayout(order, 2, 1)
         header.setColumnStretch(1, 1)
         outer.addLayout(header)
-        self.source_info = label("")
-        outer.addWidget(self.source_info)
         identity = QHBoxLayout()
         self.requested, self.observed = label(""), label("")
         for field in (self.requested, self.observed):
@@ -362,11 +386,19 @@ class SearchPlanDialog(QDialog):
         outer.addWidget(self.note)
         frame = QFrame()
         frame.setObjectName("ToolbarCard")
-        capture = QHBoxLayout(frame)
+        box = QVBoxLayout(frame)
+        box.setSpacing(4)
+        box.setContentsMargins(10, 5, 10, 7)
+        capture = QHBoxLayout()
+        box.addLayout(capture)
         self.capture_info = label("")
         capture.addWidget(self.capture_info, 1)
-        self.pick_button = QPushButton("Velg utsnitt i Edge…")
-        self.pick_button.clicked.connect(self.start_preview)
+        self.pick_button = QPushButton("Rediger i Edge…")
+        self.pick_button.clicked.connect(lambda: self.start_preview("record"))
+        self.preview_button = QPushButton("Fra sidebilde…")
+        self.preview_button.clicked.connect(lambda: self.start_preview("preview"))
+        self.test_button = QPushButton("Test oppsett")
+        self.test_button.clicked.connect(lambda: self.start_preview("test"))
         self.reset_area = QPushButton("Standardutsnitt")
         self.reset_area.clicked.connect(self.clear_area)
         self.slot_choice = QComboBox()
@@ -377,10 +409,22 @@ class SearchPlanDialog(QDialog):
         capture.addWidget(self.slot_choice)
         capture.addWidget(self.remove_area)
         capture.addWidget(self.reset_area)
+        capture.addWidget(self.preview_button)
         capture.addWidget(self.pick_button)
+        controls = QHBoxLayout()
+        box.addLayout(controls)
+        self.reject_box = QCheckBox("Avvis valgfrie informasjonskapsler")
+        self.reject_box.setToolTip("Ekstra kontroll av banneret på denne kilden. Standardhåndtering beholdes.")
+        self.reject_box.toggled.connect(self.toggle_cookie)
+        self.steps_info = label("")
+        self.steps_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.clear_steps = QPushButton("Fjern trinn")
+        self.clear_steps.clicked.connect(self.remove_steps)
+        controls.addWidget(self.reject_box)
+        controls.addWidget(self.steps_info, 1)
+        controls.addWidget(self.clear_steps)
+        controls.addWidget(self.test_button)
         outer.addWidget(frame)
-        outer.addWidget(label("Første søk gjelder valgt kilde og variantgruppe. Bildeutsnitt gjelder hele kilden. "
-                              "Lagrede resultater beholdes. Nye valg brukes ved neste uferdige oppslag."))
         actions = QHBoxLayout()
         self.reset_button = QPushButton("Tilbakestill kilden")
         self.reset_button.clicked.connect(self.reset_source)
@@ -397,12 +441,15 @@ class SearchPlanDialog(QDialog):
         actions.addWidget(cancel)
         self.save_button = QPushButton("Lagre valg")
         self.save_button.setObjectName("PrimaryButton")
+        self.save_button.setDefault(True)
+        self.save_button.setToolTip("Gjelder neste uferdige oppslag. Fullførte resultater beholdes.")
         self.save_button.clicked.connect(self.save)
         actions.addWidget(self.save_button)
         outer.addLayout(actions)
         self.database.currentIndexChanged.connect(self.reload)
         self.variant.currentIndexChanged.connect(self.reload)
         self.choice.currentIndexChanged.connect(self.change_choice)
+        self.next_choice.currentIndexChanged.connect(self.change_second)
         self.reload()
 
     def export_profile(self):
@@ -411,7 +458,9 @@ class SearchPlanDialog(QDialog):
         if not path:
             return
         try:
-            data = encode_profile(self.preferences, self.areas, self.signatures)
+            if Path(path).resolve() == AppSettings.config_path().resolve():
+                raise ValueError("Velg et annet filnavn enn innstillingsfilen.")
+            data = encode_profile(self.preferences, self.areas, self.signatures, self.actions)
             Path(path).write_text(data, encoding="utf-8")
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "Kunne ikke eksportere", str(exc))
@@ -422,15 +471,23 @@ class SearchPlanDialog(QDialog):
             return
         try:
             with Path(path).open(encoding="utf-8-sig") as stream:
-                preferences, areas, signatures = decode_profile(stream.read(32769))
+                preferences, areas, signatures, *extra = decode_profile(stream.read(65537))
+                actions = extra[0] if extra else {}
         except (ValueError, OSError, RecursionError) as exc:
             QMessageBox.warning(self, "Kunne ikke importere", str(exc))
             return
         lines = []
         for db, options in PREFERENCES.items():
-            modes = [options.get(preferences.get(db + suffix), "auto") for suffix in ("", ":dup")]
+            modes = []
+            for suffix in ("", ":dup"):
+                name = options.get(preferences.get(db + suffix), "auto")
+                following = preferences.get(db + suffix + ":next")
+                modes.append(name + (" → " + options[following] if following else ""))
             pictures = len(areas_for(areas, db)) or "standard"
-            lines.append(f"{db} · {' / '.join(modes)} · bilder {pictures}")
+            options_for_site = actions.get(db, {})
+            n = sum(map(len, options_for_site.get("steps", {}).values()))
+            cookies = " · avvis valgfrie" if options_for_site.get("reject") else ""
+            lines.append(f"{db} · {' / '.join(modes)} · bilder {pictures} · {n} trinn{cookies}")
         answer = QMessageBox.question(
             self, "Erstatt søk og utsnitt for alle kilder?",
             "Bruk bare oppsett fra en kjent avsender. Øvrige / DUP og bilder per kilde\n\n"
@@ -438,6 +495,7 @@ class SearchPlanDialog(QDialog):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if answer == QMessageBox.StandardButton.Yes:
             self.preferences, self.areas, self.signatures = preferences, areas, signatures
+            self.actions = actions
             self.reload()
 
     def reload(self):
@@ -451,9 +509,13 @@ class SearchPlanDialog(QDialog):
             for key, name in PREFERENCES[db].items():
                 self.choice.addItem(name, key)
             self.choice.setCurrentIndex(self.choice.findData(self.preferences.get(self.key, "")))
-        self.source_info.setText(SOURCE_INFO[db] + (
+        self.database.setToolTip(SOURCE_INFO[db] + (
             f" Krefttype · {self.settings.mtbp_cancer_type}" if db == "MTBP" else ""))
-        self.pick_button.setVisible(db in EXAMPLES)
+        self.fill_second()
+        for control in (self.pick_button, self.preview_button, self.reject_box):
+            control.setVisible(db in EXAMPLES)
+        with QSignalBlocker(self.reject_box):
+            self.reject_box.setChecked(self.actions.get(db, {}).get("reject", False))
         self.reset_area.setVisible(db in self.areas)
         self.pick_button.setToolTip("Henter en fast eksempelside i VPMs Edge-profil. Sjekk innlogging først.")
         groups = areas_for(self.areas, db)
@@ -473,17 +535,58 @@ class SearchPlanDialog(QDialog):
         groups = areas_for(self.areas, db)
         i = self.slot_choice.currentIndex()
         self.remove_area.setEnabled(0 <= i < len(groups))
+        options = self.actions.get(db, {})
+        steps = options.get("steps", {}).get(str(i + 1), [])
+        text = " → ".join(f"{ACTION_NAMES[op]} · {title}" for op, title in steps)
+        self.steps_info.setToolTip(text)
+        self.steps_info.setText(text if len(text) <= 50 else f"{len(steps)} trinn · {text[:34]}…")
+        self.clear_steps.setVisible(bool(steps))
+        self.test_button.setVisible(bool(groups or options.get("reject")))
+        self.capture_info.setToolTip("")
+        self.preview_button.setVisible(db in EXAMPLES and not options.get("steps"))
+        self.preview_button.setToolTip("Velg bokser på et stillbilde fra Edge.")
+        self.test_button.setToolTip("Prøver oppsettet på en fast eksempelside i Edge.")
         if not groups:
             self.capture_info.setText(CAPTURE_INFO[db])
         elif i < len(groups):
-            self.capture_info.setText(" → ".join(groups[i]))
+            self.capture_info.setText("Eget utsnitt")
+            self.capture_info.setToolTip(" → ".join(groups[i]))
         else:
-            self.capture_info.setText(f"Velg neste utsnitt. Maks {MAX_AREAS} bilder.")
+            self.capture_info.setText(f"Bilde {i + 1} av maks {MAX_AREAS}")
 
-    def update_areas(self, groups, layout=None, changed=()):
+    def set_actions(self, reject, steps):
+        db = self.database.currentText()
+        if reject or steps:
+            self.actions[db] = {"reject": reject, "steps": steps}
+        else:
+            self.actions.pop(db, None)
+
+    def toggle_cookie(self, checked):
+        options = self.actions.get(self.database.currentText(), {})
+        self.set_actions(checked, options.get("steps", {}))
+        self.show_slot()
+        self.refresh()
+
+    def remove_steps(self):
+        number = str(self.slot_choice.currentIndex() + 1)
+        options = self.actions[self.database.currentText()]
+        self.set_actions(options["reject"], {n: v for n, v in options["steps"].items() if n != number})
+        self.show_slot()
+        self.refresh()
+
+    def update_areas(self, groups, layout=None, changed=(), removed=None):
         db = self.database.currentText()
         slots = area_slots(db)
         old = {tuple(self.areas[key]): self.signatures[key] for key in slots if key in self.signatures}
+        options = self.actions.get(db, {})
+        steps = {}
+        for n, commands in options.get("steps", {}).items():
+            i = int(n) - 1
+            if i != removed:
+                new_i = i - 1 if removed is not None and i > removed else i
+                if new_i < len(groups):
+                    steps[str(new_i + 1)] = commands
+        self.set_actions(options.get("reject", False), steps)
         for key in slots:
             self.areas.pop(key, None)
             self.signatures.pop(key, None)
@@ -497,8 +600,9 @@ class SearchPlanDialog(QDialog):
 
     def remove_slot(self):
         groups = areas_for(self.areas, self.database.currentText())
-        groups.pop(self.slot_choice.currentIndex())
-        self.update_areas(groups)
+        i = self.slot_choice.currentIndex()
+        groups.pop(i)
+        self.update_areas(groups, removed=i)
 
     def apply_area(self, keys, additional=(), layout=None):
         groups = areas_for(self.areas, self.database.currentText())
@@ -508,12 +612,38 @@ class SearchPlanDialog(QDialog):
         self.update_areas(groups, layout, [keys, *additional])
         self.slot_choice.setCurrentIndex(len(groups) - 1 if additional else i)
 
+    def fill_second(self):
+        db = self.database.currentText()
+        first = self.choice.currentData()
+        visible = db in ("ClinVar", "Franklin")
+        self.then_label.setVisible(visible)
+        self.next_choice.setVisible(visible)
+        self.next_choice.setEnabled(bool(first))
+        with QSignalBlocker(self.next_choice):
+            self.next_choice.clear()
+            self.next_choice.addItem("Automatisk", "")
+            for key, name in PREFERENCES[db].items():
+                if key != first:
+                    self.next_choice.addItem(name, key)
+            self.next_choice.setCurrentIndex(self.next_choice.findData(self.preferences.get(self.key + ":next", "")))
+
+    def change_second(self):
+        key = self.key + ":next"
+        if self.next_choice.currentData():
+            self.preferences[key] = self.next_choice.currentData()
+        else:
+            self.preferences.pop(key, None)
+        self.refresh()
+
     def change_choice(self):
         choice = self.choice.currentData()
         if choice:
             self.preferences[self.key] = choice
         else:
             self.preferences.pop(self.key, None)
+        if not choice or choice == self.preferences.get(self.key + ":next"):
+            self.preferences.pop(self.key + ":next", None)
+        self.fill_second()
         self.refresh()
 
     def refresh(self):
@@ -533,61 +663,89 @@ class SearchPlanDialog(QDialog):
             values.append(variant.cosmic_id)
         self.requested.setText("Fra TSV · " + " · ".join(filter(None, values)))
         observed = observed_identity(item)
-        self.observed.setText("Fra kilden · " + observed)
+        self.observed.setText("Fra kilden · " + observed if item else "")
         warning = observed.startswith(("Avvik", "Avvist", "Sjekk nettsiden"))
         self.observed.setStyleSheet(f"color: {Palette.red if warning else Palette.ink}; font-weight: 600;")
+        note = ""
         if key in self.excluded:
-            note = "Utelatt fra søk i denne analysen. Planen vises kun som eksempel."
+            note = "Utelatt fra søk."
         elif self.selected is not None and db not in self.selected:
-            note = "Kilden er ikke valgt for søk."
-        else:
-            note = "Alternativer prøves ved behov. Mangler et felt, brukes neste mulighet."
-        if self.key.endswith(":dup"):
-            note += " DUP kan vises som innsetting (ins) i genomisk søk."
-        if db == "Franklin":
-            note += " Egne bilder erstatter alle automatiske bilder, også Assessment Tools."
-        elif db == "COSMIC":
-            note += " Egne bilder erstatter standardbildene. Samples filtreres fortsatt på lymphoid."
-        self.note.setText(note)
-        self.save_button.setEnabled(self.preferences != self.settings.search_preferences
+            note = "Kilden er ikke valgt."
+        if db == "Franklin" and db in self.areas:
+            note += " Egne utsnitt erstatter også Assessment Tools."
+        elif db == "COSMIC" and db in self.areas:
+            note += " Samples er filtrert på lymphoid."
+        self.note.setText(note.strip())
+        self.note.setVisible(bool(note))
+        self.save_button.setEnabled(self.actions != self.settings.edge_actions
+                                    or self.preferences != self.settings.search_preferences
                                     or self.areas != self.settings.capture_areas
                                     or self.signatures != self.settings.capture_signatures)
 
     def reset_source(self):
         db = self.database.currentText()
-        for key in (db, db + ":dup"):
+        self.actions.pop(db, None)
+        for key in (db, db + ":dup", db + ":next", db + ":dup:next"):
             self.preferences.pop(key, None)
         self.update_areas([])
 
     def clear_area(self):
         self.update_areas([])
 
-    def start_preview(self):
+    def set_busy(self, busy):
+        for control in (self.database, self.variant, self.choice, self.next_choice, self.reset_button,
+                        self.reset_area, self.slot_choice, self.remove_area, self.save_button,
+                        self.import_btn, self.export_btn, self.reject_box, self.preview_button,
+                        self.test_button, self.clear_steps):
+            control.setEnabled(not busy)
+        self.pick_button.setText("Avbryt" if busy else "Rediger i Edge…")
+        if not busy:
+            self.fill_second()
+            self.show_slot()
+            self.refresh()
+
+    def start_preview(self, mode="record"):
         if self.worker:
+            self.worker.cancelled = True
             self.worker.requestInterruption()
             self.capture_info.setText("Avbryter …")
             return
         db = self.database.currentText()
         profile = self.settings.browser_profile_root_path / db.lower()
-        self.worker = PreviewThread(profile, db, self)
+        self.worker = PreviewThread(profile, db, self, mode)
         self.worker.finished.connect(self.show_preview)
-        self.capture_info.setText("Henter eksempel. Fullfør eventuell nettleserkontroll i Edge.")
-        self.pick_button.setText("Avbryt henting")
-        for control in (self.database, self.variant, self.choice, self.reset_button,
-                        self.reset_area, self.slot_choice, self.remove_area, self.save_button, self.import_btn, self.export_btn):
-            control.setEnabled(False)
+        self.capture_info.setText("Tester i Edge …" if mode == "test" else "Velg i Edge …")
+        self.set_busy(True)
         self.worker.start()
 
     def show_preview(self):
         worker, self.worker = self.worker, None
         worker.deleteLater()
-        self.pick_button.setText("Velg utsnitt i Edge…")
-        for control in (self.database, self.variant, self.choice, self.reset_button, self.reset_area, self.slot_choice,
-                        self.import_btn, self.export_btn):
-            control.setEnabled(True)
-        self.show_slot()
-        self.refresh()
-        if worker.error == "Avbrutt":
+        self.set_busy(False)
+        if worker.error == "Avbrutt" or worker.cancelled:
+            return
+        if worker.error:
+            QMessageBox.warning(self, "Edge", worker.error)
+            return
+        if worker.mode == "test":
+            count = worker.result
+            self.capture_info.setText(f"Test OK · {count} av {count} bilder" if count else "Eksempelsiden åpnet")
+            return
+        if worker.mode == "record":
+            db = worker.database
+            steps = dict(self.actions.get(db, {}).get("steps", {}))
+            for i, (keys, signature, commands, reject) in enumerate(worker.result, worker.index):
+                number = str(i + 1)
+                if commands:
+                    steps[number] = commands
+                else:
+                    steps.pop(number, None)
+                slot = area_slots(db)[i]
+                self.areas[slot] = keys
+                self.signatures[slot] = signature
+            self.set_actions(reject, steps)
+            self.reload()
+            self.slot_choice.setCurrentIndex(worker.index + len(worker.result) - 1)
             return
         image = QPixmap()
         if not worker.result or not image.loadFromData(worker.result[0]):
@@ -606,6 +764,7 @@ class SearchPlanDialog(QDialog):
 
     def reject(self):
         if self.worker is not None:
+            self.worker.cancelled = True
             self.worker.requestInterruption()
             self.capture_info.setText("Avbryter …")
             return
@@ -613,9 +772,9 @@ class SearchPlanDialog(QDialog):
 
     def save(self):
         candidate = replace(self.settings, search_preferences=self.preferences, capture_areas=self.areas,
-                            capture_signatures=self.signatures)
+                            capture_signatures=self.signatures, edge_actions=self.actions)
         try:
-            candidate.save()
+            candidate.save(update_credentials=False)
         except (OSError, ValueError, CredentialStoreError) as exc:
             QMessageBox.warning(self, "Kunne ikke lagre valgene", str(exc))
             return

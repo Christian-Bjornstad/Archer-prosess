@@ -3,7 +3,8 @@
 Velg **Kilder og søk → Søk og skjermbilder**. Marker gjerne pasienten i
 tabellen først. Denne pasientens varianter kommer først i listen. Det er
 også to syntetiske eksempler, en enkel endring og en duplikasjon.
-Bare knappen **Velg utsnitt i Edge** åpner nettleseren fra dette vinduet.
+Søkeplanen lages lokalt. **Rediger i Edge**, **Fra sidebilde** og
+**Test oppsett** åpner et fast eksempel uten å sende den valgte TSV-raden.
 
 **Planlagt rekkefølge** lages av samme kode som arbeidskøen bruker. Det er
 mulige forsøk for variantens tilgjengelige felt. Et treff kan avslutte søket
@@ -59,41 +60,58 @@ gjør i seg selv ikke en rad til en DUP. For eksempel kan en syntetisk rad med
 og et navn med `ins` i et genomisk MTBP-søk. Navnene beregnes fra hvert sitt
 felt. At de vises sammen er ingen bekreftelse på at innholdet er samsvarende.
 
-Valgene flytter eller legger til en godkjent søkemåte først. Hvis nødvendige
+Velg første søkemåte for hver kilde. For ClinVar og Franklin kan du også
+velge **Deretter**. VPM prøver den andre metoden hvis det er behov for flere
+forsøk. Resten av rekkefølgen følger standardoppsettet. Identiske søk
+gjentas ikke. Hvis nødvendige
 felt mangler, fortsetter VPM med tilgjengelige alternativer. Kun disse metodene
 kan velges. Det finnes ingen plass for pasientnavn, fritekstsøk, egne nettadresser
 eller skript. Se [NCBIs veiledning om søk i ClinVar](https://www.ncbi.nlm.nih.gov/clinvar/docs/help/)
 og [Microsofts beskrivelse av Edge DevTools Protocol](https://learn.microsoft.com/en-us/microsoft-edge/devtools/protocol/).
 Oppslag i appen går via Edge uten nye database-API-er.
 
-## Justere utsnitt
+## Redigere bilder direkte i Edge
 
-1. Sjekk tilgang, velg ClinVar, OncoKB, Franklin eller COSMIC og trykk
-   **Velg utsnitt i Edge**. VPM bruker et fast eksempel per kilde
-   (ClinVar 12374, OncoKB BRAF V600E, Franklin chr17-7578406-C-T eller
-   COSMIC COSM476). Kildens vanlige innlogging og eventuelle kvoter gjelder.
-   Om nødvendig fullfører du nettleserkontrollen selv. En kontrollside kan ikke
-   brukes som eksempel. Forhåndsvisningen viser opptil de første 8000 pikslene
-   av dokumentet i høyden.
-2. I bildet i VPM markerer du én boks eller to ytterpunkter. Alt imellom tas
-   med. Kontroller at både variant og relevant innhold synes. Listene under
-   bildet lar deg velge en større boks hvis flere overlapper.
-3. For flere bilder, trykk **+ Neste bilde** og marker neste utsnitt på samme
-   side. Du kan velge ett til fem bilder per kilde. Avslutt med
-   **Bruk utsnitt → Lagre valg**. Appen lagrer lokale kjennetegn for
-   boksene. Den finner plasseringen på nytt ved hvert oppslag. Hvis en boks
-   mangler, er tvetydig, har byttet rekkefølge eller flytter seg under opptaket,
-   blir bildet markert som uferdig. En boks kan også få nytt innhold uten
-   å bytte navn. Kontroller derfor bildet ved første bruk og etter sideendringer.
-4. For å endre ett bilde velger du nummeret og åpner **Velg utsnitt i Edge**.
-   Den gamle markeringen vises hvis boksene finnes. **Fjern** sletter bare
-   det valgte bildet fra oppsettet. **+ Nytt bilde** legger til et utsnitt.
-   Hvis ett av bildene svikter under et oppslag, må hele bildeserien for
-   varianten hos denne kilden tas på nytt.
-5. Velg **Standardutsnitt** for å fjerne alle bildevalgene for kilden eller
-   **Tilbakestill kilden** for å nullstille begge variantgruppene og bildet.
-   Trykk **Lagre valg**. Valgene gjelder brukerens fremtidige oppslag,
-   også i andre analyser. Fullførte resultater blir stående.
+1. Sjekk innloggingen. Velg ClinVar, OncoKB, Franklin eller COSMIC og trykk
+   **Rediger i Edge**. VPM bruker et fast eksempel (ClinVar 12374, OncoKB BRAF
+   V600E, Franklin chr17-7578406-C-T eller COSMIC COSM476). Vanlige kvoter
+   og tilgangskrav gjelder. Velg **Flytt** hvis panelet dekker en boks.
+2. Velg **Fane eller felt** og klikk på en fane eller et felt som kan åpnes
+   eller lukkes. VPM viser trinnet i panelet. Gjenta ved behov, opptil seks
+   trinn per bilde. Vanlige lenker, skjemaer og tekstinntasting er ikke trinn.
+3. Velg **Utsnitt**. Klikk på en boks, eller først på den øverste og så på
+   den nederste boksen. Alt innenfor den grønne rammen kommer med.
+   **Større felt** og **Mindre felt** bytter mellom overlappende bokser.
+4. Velg **+ Neste bilde** for flere utsnitt på samme side. VPM bruker
+   trinnene i rekkefølge. En fane som åpnes før første bilde blir stående
+   til den endres. Du kan velge opptil fem bilder. **Bruk** sender valgene
+   til VPM. **Avbryt** forkaster hele den pågående redigeringen i Edge.
+5. **Test oppsett** åpner eksempelet på nytt, utfører trinnene og prøver
+   bildene. Testbildene slettes. Se etter feil og bruk **Lagre valg**.
+   Valgene huskes for denne brukeren og brukes ved neste uferdige oppslag.
+   Kontroller første vedlegg. Et godkjent testbilde bekrefter ikke at
+   alt relevant innhold er med på alle variantsider.
+
+For å bytte ett utsnitt velger du bildenummeret og **Rediger i Edge**.
+**Fjern trinn** sletter handlingene for dette bildet. **Fjern** sletter
+selve bildevalget og handlingene. Test serien etter endringer, særlig når
+senere bilder er avhengige av tidligere trinn. **Standardutsnitt** fjerner
+alle egne bilder og trinn. **Tilbakestill kilden** nullstiller også søkevalg
+og regelen for informasjonskapsler.
+
+**Fra sidebilde** er et alternativ for oppsett uten egne trinn. VPM viser
+et stillbilde av de første 8000 pikslene i høyden på eksempelsiden.
+Lagrede pasientbilder vises aldri i redigeringen.
+
+### Informasjonskapsler
+
+Velg **Avvis valgfrie informasjonskapsler** for ekstra kontroll på kilden.
+Du kan gjøre det i VPM selv om banneret allerede er borte. VPM ser etter en
+entydig avvisningsknapp og kan åpne kjente menyvalg for innstillinger først.
+Uten banner går oppslaget videre. Hvis et gjenkjent banner ikke kan avvises,
+må det avklares i Edge. Innebygde rammer, uvanlige knapper eller andre språk
+kan kreve manuell håndtering. Et valg gjort på nettstedet kan huskes av Edge
+selv om redigeringen avbrytes. VPM endrer ikke tidligere lagrede samtykker.
 
 **Franklin** bruker klassifiseringssiden. Egne utsnitt erstatter også de
 automatiske bildene fra andre faner, inkludert Assessment Tools. Velg
@@ -114,14 +132,16 @@ innlogging, skjemaer eller knapper. Slike endringer kan kreve teknisk hjelp.
 ## Dele et kontrollert oppsett
 
 1. Prøv oppsettet med syntetiske data. Velg **Eksporter oppsett** for å
-   lagre de viste valgene som JSON. Filen inneholder søkemetoder, kjennetegn
-   for valgte bokser og kontrollverdier for strukturen. Den inkluderer ikke
+   lagre de viste valgene som JSON. Filen inneholder søkemetoder, valgte
+   bokser, kontrollverdier for strukturen, visningstrinn og valg for
+   informasjonskapsler. Den inkluderer ikke
    TSV-rader, resultater, bilder, kontoopplysninger eller filbaner.
 2. Del filen på godkjent område. Ikke del config.json eller Edge-profilen.
    VPM kontrollerer filformatet, men bekrefter ikke avsender eller godkjenning.
 3. Mottakeren kan eksportere sitt gamle oppsett først. **Importer oppsett**
    viser hva som vil erstatte valgene for alle kildene. Kontroller avsender,
-   kilder og bilder. **Lagre valg** aktiverer oppsettet lokalt. Lukk uten
+   kilder og bilder. Eldre oppsettsfiler har ingen egne trinn. Kjør
+   **Test oppsett** for hver endret kilde. **Lagre valg** aktiverer oppsettet lokalt. Lukk uten
    lagring for å forkaste endringen. Senere endringer synkroniseres ikke.
 
 ## Lokal utprøving på Windows

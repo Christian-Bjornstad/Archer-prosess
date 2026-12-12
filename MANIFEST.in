@@ -19,3 +19,4 @@ recursive-include docs/brukerguide/bilder *.png
 include scripts/verify_capture_locally.py
 include scripts/verify_capture_areas.py
 include scripts/verify_provider_recovery_dom.py
+include scripts/verify_edge_editor.py

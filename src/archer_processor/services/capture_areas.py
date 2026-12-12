@@ -168,7 +168,7 @@ def capture_selected(page: Any, database: str, keys: list[str], path: Path,
 
 
 def preview_sections(
-    profile: Path, database: str, cancelled: Callable[[], bool] = lambda: False,
+    profile: Path, database: str, cancelled: Callable[[], bool] = lambda: False, *, reject=False,
 ) -> tuple[bytes, dict]:
     """Retrieve only a fixed example. Never open a URL from a saved result."""
     from .edge_cdp import sync_edge_cdp
@@ -179,55 +179,7 @@ def preview_sections(
             viewport={"width": 1440, "height": 1000},
         )
         page = context.new_page()
-        page.goto(EXAMPLES[database], wait_until="domcontentloaded", timeout=30_000)
-        page.bring_to_front()
-        ready = {
-            "ClinVar": r"Variation ID|VCV\d+", "OncoKB": r"Variant Overview|Oncogenicity",
-            "Franklin": r"Suggested classification|Somatic Clinical Evidence", "COSMIC": r"\bCOSM476\b",
-        }[database]
-        if database == "COSMIC":
-            from .browser_review import BrowserReviewService
-            from archer_processor.core.models import VariantRecord
-            service = BrowserReviewService(stop_requested=cancelled, navigation_timeout_ms=15000)
-            example = VariantRecord(Path("example.tsv"), 1, "Example", "BRAF", "", cosmic_id="COSM476")
-            service._resolve_cosmic_mutation_page(page, example)
-            cosmic_url = page.url
-            check_record_url(database, cosmic_url)
-            # Do not require the old Overview and Tissue headings to edit their replacements.
-            service._cosmic_section(page, "Samples").locator("input[type='search']").wait_for(
-                state="visible", timeout=15000
-            )
-            section = service._cosmic_section(page, "Samples")
-            section.locator("input[type='search']").fill("lymphoid")
-            page.wait_for_timeout(1200)
-        # Allow staff to complete a browser check in the visible Edge window.
-        for _ in range(225):
-            if cancelled():
-                raise InterruptedError("Avbrutt")
-            if re.search(ready, page.locator("body").inner_text(timeout=2000), re.I):
-                break
-            page.wait_for_timeout(400)
-        else:
-            raise ValueError("Fant ikke resultatet. Kontroller tilgang og innlogging i Edge.")
-        check_record_url(database, page.url)
-        if database == "Franklin":
-            from .browser_review import BrowserReviewService
-            if urlsplit(page.url).path.rstrip("/") != urlsplit(EXAMPLES[database]).path.rstrip("/"):
-                raise ValueError("Franklin har forlatt eksempelsiden.")
-            BrowserReviewService().prepare_franklin_area(page)
-            check_record_url(database, page.url)
-            if urlsplit(page.url).path.rstrip("/") != urlsplit(EXAMPLES[database]).path.rstrip("/"):
-                raise ValueError("Franklin har forlatt eksempelsiden.")
-        expected_url = EXAMPLES[database]
-        if database == "COSMIC":
-            expected_url = cosmic_url
-        elif database == "Franklin":
-            expected_url = page.url
-        if page.url.rstrip("/") != expected_url.rstrip("/"):
-            raise ValueError("Edge har forlatt eksempelsiden. Prøv på nytt.")
-        dismiss_known_overlays(page)
-        page.evaluate("window.scrollTo(0,0)")
-        page.wait_for_timeout(600)
+        expected_url = prepare_example(page, database, cancelled, reject=reject)
         layout = read_sections(page)
         # Keep the preview in memory and bound its size even on very long pages.
         layout["width"] = min(layout["width"], 2400)
@@ -242,3 +194,64 @@ def preview_sections(
         if page.url.rstrip("/") != expected_url.rstrip("/"):
             raise ValueError("Edge har forlatt eksempelsiden. Prøv på nytt.")
         return image, layout
+
+
+def prepare_example(page, database, cancelled, *, editing=False, reject=False):
+    """The same fixed example and view for live editing and test playback."""
+    from .edge_actions import reject_optional
+
+    page.goto(EXAMPLES[database], wait_until="domcontentloaded", timeout=30_000)
+    page.bring_to_front()
+    if reject:
+        reject_optional(page, database)
+    ready = {
+        "ClinVar": r"Variation ID|VCV\d+", "OncoKB": r"Variant Overview|Oncogenicity",
+        "Franklin": r"Suggested classification|Somatic Clinical Evidence", "COSMIC": r"\bCOSM476\b",
+    }[database]
+    if database == "COSMIC":
+        from .browser_review import BrowserReviewService
+        from archer_processor.core.models import VariantRecord
+        service = BrowserReviewService(stop_requested=cancelled, navigation_timeout_ms=15000)
+        example = VariantRecord(Path("example.tsv"), 1, "Example", "BRAF", "", cosmic_id="COSM476")
+        service._resolve_cosmic_mutation_page(page, example)
+        cosmic_url = page.url
+        check_record_url(database, cosmic_url)
+        # Do not require the old Overview and Tissue headings to edit their replacements.
+        service._cosmic_section(page, "Samples").locator("input[type='search']").wait_for(
+            state="visible", timeout=15000
+        )
+        section = service._cosmic_section(page, "Samples")
+        section.locator("input[type='search']").fill("lymphoid")
+        page.wait_for_timeout(1200)
+    # Allow staff to complete a browser check in the visible Edge window.
+    for _ in range(225):
+        if cancelled():
+            raise InterruptedError("Avbrutt")
+        if re.search(ready, page.locator("body").inner_text(timeout=2000), re.I):
+            break
+        page.wait_for_timeout(400)
+    else:
+        raise ValueError("Fant ikke resultatet. Kontroller tilgang og innlogging i Edge.")
+    check_record_url(database, page.url)
+    if database == "Franklin":
+        from .browser_review import BrowserReviewService
+        if urlsplit(page.url).path.rstrip("/") != urlsplit(EXAMPLES[database]).path.rstrip("/"):
+            raise ValueError("Franklin har forlatt eksempelsiden.")
+        BrowserReviewService().prepare_franklin_area(page)
+        check_record_url(database, page.url)
+        if urlsplit(page.url).path.rstrip("/") != urlsplit(EXAMPLES[database]).path.rstrip("/"):
+            raise ValueError("Franklin har forlatt eksempelsiden.")
+    expected_url = EXAMPLES[database]
+    if database == "COSMIC":
+        expected_url = cosmic_url
+    elif database == "Franklin":
+        expected_url = page.url
+    if page.url.rstrip("/") != expected_url.rstrip("/"):
+        raise ValueError("Edge har forlatt eksempelsiden. Prøv på nytt.")
+    if reject:
+        reject_optional(page, database)
+    elif not editing:
+        dismiss_known_overlays(page)
+    page.evaluate("window.scrollTo(0,0)")
+    page.wait_for_timeout(600)
+    return expected_url

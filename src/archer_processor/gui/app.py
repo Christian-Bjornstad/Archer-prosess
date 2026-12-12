@@ -648,6 +648,7 @@ class DatabaseWorker(QObject):
             search_preferences=self.settings.search_preferences,
             capture_areas=self.settings.capture_areas,
             capture_signatures=self.settings.capture_signatures,
+            edge_actions=self.settings.edge_actions,
             browser_background=self.settings.browser_background,
         )
 
@@ -1240,6 +1241,7 @@ class BrowserReviewWorker(QObject):
             search_preferences=self.settings.search_preferences,
             capture_areas=self.settings.capture_areas,
             capture_signatures=self.settings.capture_signatures,
+            edge_actions=self.settings.edge_actions,
             browser_background=self.settings.browser_background,
         )
 
