@@ -150,7 +150,7 @@ def test_mixed_patient_status_explains_found_and_missing_counts():
         skipped_keys=set(), report_outcomes={},
     )
     cell = rows[0].cells["ClinVar"]
-    assert cell.label == "Not found (1/2)"
+    assert cell.label == "Treff 1\nIngen treff 1"
     assert "Complete: 1" in cell.detail
     assert "no exact result" in cell.detail
 
@@ -163,5 +163,5 @@ def test_mtbp_lookup_result_survives_pending_capture_and_locked_excel(status, lo
     rows = build_patient_status_rows([variant], databases=['MTBP'],
         evidence={'SYNTHETIC01|c.524G>A': [evidence]}, skipped_keys=set(),
         report_outcomes={'SYNTHETIC01': 'locked'}, active={('SYNTHETIC01', 'MTBP')})
-    assert ('Found' if lookup_status == 'found' else 'Not found') in rows[0].cells['MTBP'].label
+    assert ('Treff' if lookup_status == 'found' else 'Ingen treff') in rows[0].cells['MTBP'].label
     assert rows[0].cells['Report'].state is CellState.SAVE_PENDING

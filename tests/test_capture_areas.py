@@ -1,0 +1,196 @@
+import json
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+import pytest
+
+from archer_processor.core.models import DatabaseEvidence, VariantRecord
+from archer_processor.services.browser_review import BrowserReviewService
+from archer_processor.services.settings import AppSettings
+
+
+def example():
+    return VariantRecord(Path("local.tsv"), 2, "DEMO", "GENE", "NM_999999.1:c.10A>T", "p.K4*",
+                         genomic_location="chr17:1000", ref_allele="A", alt_allele="T")
+
+
+def area(key, x, y, w=600, h=140):
+    return dict(key=key, x=x, y=y, width=w, height=h)
+
+
+class RecordPage:
+    url = "https://www.ncbi.nlm.nih.gov/clinvar/variation/123/"
+    text = "NM_999999.1(GENE):c.10A>T\nVariation ID: 123 Accession: VCV000000123.1\n17: 1000 (GRCh37)"
+    def __init__(self):
+        self.boxes = [area("#title", 30, 100), area("section.summary", 20, 580)]
+        self.images = []
+
+    def evaluate(self, script):
+        return dict(width=1400, height=1000, boxes=self.boxes)
+
+    def get_by_role(self, *args, **kwargs):
+        return self
+
+    def count(self):
+        return 0
+
+    def evaluate_all(self, script):
+        return []
+
+    def goto(self, url, **kwargs):
+        pass
+
+    def locator(self, selector):
+        assert selector == "body" or selector.startswith("#onetrust")
+        return self
+
+    def inner_text(self, **kwargs):
+        return self.text
+
+    def screenshot(self, *, path, clip):
+        self.images.append(clip)
+        image = Image.new("RGB", (620, 600), "white")
+        ImageDraw.Draw(image).rectangle((40, 20, 580, 100), fill="navy")
+        image.save(path)
+
+
+def test_custom_area_follows_changed_position_and_preserves_identity(tmp_path):
+    prefs = {"ClinVar": ["#title", "section.summary"]}
+    service = BrowserReviewService(capture_areas=prefs)
+    page = RecordPage()
+    result = service._lookup_clinvar_variant(page, example(), tmp_path)
+    assert result.status == "found"
+    assert result.raw["identity_verification"]["accepted"]
+    assert page.images == [dict(x=20, y=100, width=610, height=620)]
+    assert result.raw["capture_area"] == prefs["ClinVar"]
+    assert result.raw["screenshots"][0]["label"] != "Classification summary"
+    page.boxes[1]["y"] += 90
+    service._lookup_clinvar_variant(page, example(), tmp_path)
+    assert page.images[-1]["height"] == 710
+
+
+@pytest.mark.parametrize("mode", ["missing", "ambiguous", "wrong_site", "reversed", "blank"])
+def test_invalid_capture_is_retryable_without_attaching_a_wrong_image(mode, tmp_path):
+    page = RecordPage()
+    if mode == "missing":
+        page.boxes.pop()
+    elif mode == "ambiguous":
+        page.boxes.append(page.boxes[-1])
+    elif mode == "wrong_site":
+        page.url = "https://example.org/clinvar/variation/123/"
+    elif mode == "reversed":
+        page.boxes[1]["y"] = 5
+    elif mode == "blank":
+        page.screenshot = lambda **kwargs: Image.new("RGB", (600, 300), "white").save(kwargs["path"])
+    service = BrowserReviewService(capture_areas={"ClinVar": ["#title", "section.summary"]})
+    result = service._lookup_clinvar_variant(page, example(), tmp_path)
+    assert result.status in {"partial_capture", "error"}
+    assert result.raw["query_attempts"] == ["GENE K4*"]
+    assert not result.raw.get("screenshots")
+    assert not list(tmp_path.glob("*.png"))
+
+
+def test_oncokb_checks_the_record_before_taking_a_custom_image(tmp_path):
+    page = RecordPage()
+    page.url = "https://www.oncokb.org/gene/GENE/somatic/K4*"
+    service = BrowserReviewService(capture_areas={"OncoKB": ["section.summary"]})
+    page.text = "OTHER K4*\nVariant Overview\nOncogenicity\nUnknown"
+    mismatch = service._capture_result("OncoKB", example(), page, tmp_path)
+    assert mismatch.status == "identity_mismatch"
+    assert page.images == []
+    page.text = page.text.replace("OTHER", "GENE")
+    result = service._capture_result("OncoKB", example(), page, tmp_path)
+    assert result.status == "found"
+    assert page.images == [dict(x=20, y=580, width=600, height=140)]
+
+
+@pytest.mark.parametrize("invalid", [
+    {"ClinVar": ["#foo,body"]}, {"ClinVar": []}, {"ClinVar": ["body"]},
+    {"ClinVar": ["#first", "#next", "#third"]}, {"MTBP": ["#title"]},
+    {"ClinVar": ["#a", "#a"]}, {"ClinVar": ["#one", None]},
+])
+def test_unsafe_or_unusable_capture_configuration_is_rejected(invalid):
+    path = AppSettings.config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(dict(capture_areas=invalid)))
+    settings = AppSettings.load()
+    assert settings.capture_areas == {}
+    assert settings.load_warnings
+
+
+def test_preview_waits_for_user_verification_and_rejects_redirect(monkeypatch, tmp_path):
+    from contextlib import contextmanager
+    from archer_processor.services.capture_areas import preview_sections
+    from archer_processor.services import edge_cdp
+    class Page(RecordPage):
+        def __init__(self):
+            super().__init__()
+            self.chromium = self
+            self.polls = 0
+            self.front = False
+
+        def launch_persistent_context(self, directory, **kwargs):
+            self.background = kwargs["background"]
+            return self
+
+        def new_page(self):
+            return self
+
+        def goto(self, url, **kwargs):
+            self.url = url
+
+        def bring_to_front(self):
+            self.front = True
+
+        def wait_for_timeout(self, ms):
+            pass
+
+        def inner_text(self, **kwargs):
+            self.polls += 1
+            return "Checking your browser" if self.polls < 34 else self.text
+
+        def preview_png(self, width, height):
+            self.url = "https://www.ncbi.nlm.nih.gov/clinvar/variation/456/"
+            return b"unrelated page"
+
+    page = Page()
+
+    @contextmanager
+    def runtime():
+        yield page
+    monkeypatch.setattr(edge_cdp, "sync_edge_cdp", runtime)
+    with pytest.raises(ValueError, match="eksempelsiden"):
+        preview_sections(tmp_path, "ClinVar")
+    assert not page.background and page.front
+    assert page.polls >= 34
+
+
+def test_new_result_page_must_not_be_swapped_after_identity_check(tmp_path):
+    page = RecordPage()
+    page.url = "https://www.ncbi.nlm.nih.gov/clinvar/variation/456/"
+    evidence = DatabaseEvidence("ClinVar", "found", url="https://www.ncbi.nlm.nih.gov/clinvar/variation/123/")
+    service = BrowserReviewService(capture_areas={"ClinVar": ["#title"]})
+    result = service._capture_clinvar_result(example(), evidence, page, tmp_path)
+    assert result.status == "partial_capture"
+    assert not page.images
+
+
+def test_multiple_areas_are_ordered_and_missing_second_is_incomplete(tmp_path):
+    service = BrowserReviewService(capture_areas={"ClinVar": ["#title"], "ClinVar:2": ["section.summary"]})
+    page = RecordPage()
+    result = service._lookup_clinvar_variant(page, example(), tmp_path)
+    assert result.status == "found"
+    assert [clip["y"] for clip in page.images] == [100, 580]
+    paths = {Path(entry["path"]) for entry in result.raw["screenshots"]}
+    assert len(paths) == 2 and all(p.is_file() for p in paths)
+    page.boxes.pop()
+    failed = service._lookup_clinvar_variant(page, example(), tmp_path)
+    assert failed.status == "partial_capture"
+    assert "2/2" in failed.summary
+    assert not failed.raw.get("screenshots")
+
+
+def test_disallow_missing_area_slots():
+    from archer_processor.services.capture_areas import valid_areas
+    assert not valid_areas({"ClinVar:2": ["#title"]})
+    assert not valid_areas({"ClinVar": ["#title"], "ClinVar:3": ["#info"]})

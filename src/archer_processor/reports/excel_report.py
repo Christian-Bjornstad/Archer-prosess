@@ -13,7 +13,6 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from archer_processor.core.highlights import (
-    is_automatic_database_skip,
     priority_warning,
     variant_highlight,
 )
@@ -137,8 +136,6 @@ class ExcelReportWriter:
             result.variants,
             evidence,
             hide_excluded,
-            include_selection=True,
-            database_skip_keys=database_skip_keys or set(),
             run_date=result.run_date,
             archer_version=version,
         )
@@ -155,6 +152,13 @@ class ExcelReportWriter:
             run_date=result.run_date,
             archer_version=version,
         )
+        if database_skip_keys:
+            # Preserve exclusions when an older analysis is saved again.
+            legacy = workbook.create_sheet("_LegacySkips")
+            legacy.sheet_state = "veryHidden"
+            for key in sorted(database_skip_keys):
+                legacy.append([key])
+                legacy.cell(legacy.max_row, 1).data_type = "s"
         self._evidence_storage_sheet(workbook, evidence)
         for ws in workbook.worksheets:
             ws.sheet_view.showGridLines = False
@@ -191,73 +195,6 @@ class ExcelReportWriter:
                     item.clinical_significance, item.url, *chunks,
                 ])
         ws.sheet_state = "veryHidden"
-
-    def _database_selection_sheet(
-        self,
-        workbook: Workbook,
-        variants: list[VariantRecord],
-        skip_keys: set[str],
-    ) -> None:
-        """Editable review queue: mark X only for variants that should be skipped."""
-        ws = workbook.create_sheet("Database Selection")
-        ws.sheet_properties.tabColor = self.colors["yellow"]
-        headers = [
-            "Skip Database Search (X)",
-            "Patient",
-            "Sample",
-            "Gene",
-            "HGVSc",
-            "HGVSp",
-            "AF",
-            "Depth",
-            "Decision",
-            "Decision Reason",
-            "Consequence",
-            "Clinical Significance",
-            "History",
-            "Warnings",
-        ]
-        self._headers(ws, headers)
-        ws["A1"].fill = PatternFill("solid", fgColor=self.colors["yellow"])
-        ws["A1"].font = Font(bold=True, color=self.colors["navy"])
-        sorted_variants = sorted(variants, key=variant_sort_key)
-        for row_index, variant in enumerate(sorted_variants, start=2):
-            values = [
-                "X" if self._key(variant) in skip_keys else "",
-                variant.patient_id,
-                variant.sample,
-                variant.symbol,
-                variant.hgvsc,
-                variant.hgvsp,
-                variant.af,
-                variant.depth,
-                variant.decision,
-                variant.decision_reason,
-                variant.consequence,
-                variant.clinical_significance,
-                "\n".join(str(item) for item in variant.history_matches),
-                "\n".join(
-                    value
-                    for value in [*variant.warnings, priority_warning(variant)]
-                    if value
-                ),
-            ]
-            for column, value in enumerate(values, start=1):
-                cell = ws.cell(row_index, column, value)
-                cell.border = self._border()
-                cell.alignment = Alignment(
-                    vertical="top", wrap_text=column in {10, 11, 12, 13, 14}
-                )
-            ws.cell(row_index, 1).fill = PatternFill(
-                "solid", fgColor=self.colors["yellow"]
-            )
-            ws.cell(row_index, 1).alignment = Alignment(horizontal="center")
-            if variant.af is not None:
-                ws.cell(row_index, 7).number_format = "0.00%"
-        ws.freeze_panes = "C2"
-        ws.auto_filter.ref = f"A1:N{max(1, len(variants) + 1)}"
-        self._fit(ws, max_width=48)
-        ws.column_dimensions["A"].width = 25
 
     def _summary_sheet(
         self,
@@ -596,8 +533,6 @@ class ExcelReportWriter:
         evidence: dict[str, list[DatabaseEvidence]],
         hide_excluded: bool = False,
         *,
-        include_selection: bool = False,
-        database_skip_keys: set[str] | None = None,
         include_database_evidence: bool = True,
         preserve_variant_order: bool = False,
         archer_version: str = "unknown",
@@ -611,87 +546,37 @@ class ExcelReportWriter:
                 column for column in raw_columns
                 if column not in V7_COLUMNS and column != "Run date"
             ]
-        database_columns = []
-        headers = (
-            (["Skip Database Search (X)"] if include_selection else [])
-            + raw_columns
-            + (["Run date"] if is_v7 and run_date else [])
-            + [f"{database} Evidence" for database in database_columns]
-            + (["Run_dato"] if run_date and not is_v7 else [])
-        )
+        headers = raw_columns + (["Run date" if is_v7 else "Run_dato"] if run_date else [])
         self._headers(ws, headers)
-        raw_offset = 1 if include_selection else 0
-        evidence_start = raw_offset + len(raw_columns) + 1 + int(is_v7 and bool(run_date))
-        evidence_columns = set(range(evidence_start, evidence_start + len(database_columns)))
-        skip_keys = database_skip_keys or set()
-
         sorted_variants = (
             list(variants)
             if preserve_variant_order
             else sorted(variants, key=variant_sort_key)
         )
         for row_index, variant in enumerate(sorted_variants, start=2):
-            evidence_by_database = self._evidence_by_database(evidence.get(self._key(variant), []))
             values = [
-                *(
-                    [
-                        "X"
-                        if self._key(variant) in skip_keys
-                        or is_automatic_database_skip(variant)
-                        else ""
-                    ]
-                    if include_selection
-                    else []
-                ),
-                *[
-                    self._raw_value(
-                        self._variant_raw_value(variant, column)
-                    )
-                    for column in raw_columns
-                ],
-                *([run_date.replace("-", "_")] if is_v7 and run_date else []),
-                *[self._evidence_cell(evidence_by_database.get(database, [])) for database in database_columns],
-                *([
-                    run_date.replace("-", "_"),
-                ] if run_date and not is_v7 else []),
+                self._raw_value(self._variant_raw_value(variant, column))
+                for column in raw_columns
             ]
+            if run_date:
+                values.append(run_date.replace("-", "_"))
             for col_index, value in enumerate(values, start=1):
                 cell = ws.cell(row_index, col_index, value)
                 cell.border = self._border()
                 cell.alignment = Alignment(vertical="center", wrap_text=False)
-                raw_index = col_index - raw_offset - 1
+                raw_index = col_index - 1
                 if 0 <= raw_index < len(raw_columns) and raw_columns[raw_index] == "AF" and value not in [None, ""]:
                     cell.number_format = "0%"
                     cell.font = Font(bold=True)
                 if 0 <= raw_index < len(raw_columns) and raw_columns[raw_index] == "Symbol":
                     cell.font = Font(bold=True)
-            if include_selection:
-                ws.cell(row_index, 1).fill = PatternFill(
-                    "solid", fgColor=self.colors["yellow"]
-                )
-                ws.cell(row_index, 1).font = Font(bold=True, color=self.colors["navy"])
-                ws.cell(row_index, 1).alignment = Alignment(
-                    horizontal="center", vertical="center"
-                )
             self._style_variant_row(ws, row_index, variant)
-            if include_selection:
-                ws.cell(row_index, 1).fill = PatternFill(
-                    "solid", fgColor=self.colors["yellow"]
-                )
             ws.row_dimensions[row_index].height = 18
             if hide_excluded and variant.decision == "excluded":
                 ws.row_dimensions[row_index].hidden = True
-        if is_v7:
-            # Template I1 freezes through Depth; shift once for the review selector.
-            ws.freeze_panes = "J1" if include_selection else "I1"
-        else:
-            ws.freeze_panes = "G2" if include_selection else "F2"
+        ws.freeze_panes = "I1" if is_v7 else "F2"
         ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{len(variants) + 1}"
         self._fit(ws, max_width=46)
-        if include_selection:
-            ws.column_dimensions["A"].width = 25
-            ws["A1"].fill = PatternFill("solid", fgColor=self.colors["yellow"])
-            ws["A1"].font = Font(bold=True, color=self.colors["navy"])
         for index, header in enumerate(headers, start=1):
             letter = get_column_letter(index)
             if header in (V7_HIDDEN_COLUMNS if is_v7 else REFERENCE_HIDDEN_COLUMNS):

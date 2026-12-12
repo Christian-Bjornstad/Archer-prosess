@@ -12,6 +12,8 @@ class PatientDetailsDialog(QDialog):
 
     def __init__(self, row: PatientStatusRow, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.source = None
+        self.open_plan = False
         self.patient_id = row.patient_id
         self.setWindowTitle(f"{self.patient_id} · kildeoppslag")
         self.resize(640, 440)
@@ -27,6 +29,9 @@ class PatientDetailsDialog(QDialog):
         )
         note.setWordWrap(True)
         layout.addWidget(note)
+        self.plan_button = QPushButton("Vis søk og skjermbilder…")
+        self.plan_button.clicked.connect(self._plan)
+        layout.addWidget(self.plan_button)
         self.retry_button = QPushButton("Prøv feilede oppslag for denne pasienten")
         self.retry_button.clicked.connect(self._retry)
         layout.addWidget(self.retry_button)
@@ -39,16 +44,21 @@ class PatientDetailsDialog(QDialog):
         if row is None:
             self.heading.setText(f"{self.patient_id} · ikke lenger i denne analysen")
             self.details.clear()
+            self.plan_button.setEnabled(False)
             self.retry_button.setEnabled(False)
             return
         self.heading.setText(f"{self.patient_id} · {row.variant_count} varianter")
         lines = [
             f"{database}: {display_status_label(cell.label)}"
             + (f"\n{cell.detail}" if cell.detail else "")
-            for database, cell in row.cells.items()
+            for database, cell in sorted(row.cells.items(), key=lambda pair: pair[0] != self.source)
         ]
         self.details.setPlainText("\n\n".join(lines))
         self.retry_button.setEnabled(retry_enabled)
+
+    def _plan(self) -> None:
+        self.open_plan = True
+        self.accept()
 
     def _retry(self) -> None:
         self.accept()

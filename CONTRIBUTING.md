@@ -20,11 +20,12 @@ Testene bruker syntetiske data og isolerte innstillinger. De små fixture-filene
 ligger i `tests/fixtures/`. DIT-verdiene der er konstruerte test-IDer.
 Tester skal ikke kreve kliniske filer, ekte kontoer eller kontakt med datakildene.
 
-De to manuelle Edge-kontrollene bruker lokal, syntetisk HTML og separate
+De tre manuelle Edge-kontrollene bruker lokal, syntetisk HTML og separate
 midlertidige nettleserprofiler:
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\verify_capture_locally.py
+.\.venv\Scripts\python.exe scripts\verify_capture_areas.py
 .\.venv\Scripts\python.exe scripts\verify_provider_recovery_dom.py
 ```
 

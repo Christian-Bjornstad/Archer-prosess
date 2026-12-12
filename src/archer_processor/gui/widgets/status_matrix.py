@@ -37,6 +37,8 @@ _DISPLAY_LABELS = {
 
 def display_status_label(label: str) -> str:
     """Translate display text while preserving counts and clinical state values."""
+    if "\n" in label:
+        return "\n".join(display_status_label(line) for line in label.splitlines())
     for source, translated in _DISPLAY_LABELS.items():
         if label == source or label.startswith(source + " "):
             return translated + label[len(source):]
@@ -211,7 +213,11 @@ class StatusMatrix(QTableWidget):
             self.setColumnWidth(0, max(136, min(320, patient_width), self.columnWidth(0)))
             for column, database in enumerate([*self.databases, "Report"], start=2):
                 minimum_width = 132 if database == "Report" else 110
-                width = max((metrics.horizontalAdvance(display_status_label(row.cells[database].label)) + 24 for row in rows), default=minimum_width)
+                width = max(
+                    (metrics.horizontalAdvance(line) + 24 for row in rows
+                     for line in display_status_label(row.cells[database].label).splitlines()),
+                    default=minimum_width,
+                )
                 self.setColumnWidth(column, max(minimum_width, width, self.columnWidth(column)))
             self.resizeRowsToContents()
             self.verticalScrollBar().setValue(vertical_position)

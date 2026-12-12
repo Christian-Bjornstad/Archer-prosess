@@ -608,6 +608,14 @@ class EdgeCdpPage:
             raise EdgeCdpError(f"Unsupported one-shot Edge event: {event}")
         self._connection.dialog_handler = handler
 
+    def preview_png(self, width: int, height: int) -> bytes:
+        """Read a bounded page preview for the area picker without a file."""
+        result = self._connection.call("Page.captureScreenshot", {
+            "format": "png", "captureBeyondViewport": True, "fromSurface": True,
+            "clip": {"x": 0, "y": 0, "width": width, "height": height, "scale": 0.75},
+        })
+        return base64.b64decode(result["data"])
+
     def screenshot(
         self,
         *,

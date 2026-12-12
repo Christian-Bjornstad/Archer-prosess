@@ -46,7 +46,7 @@ def test_compact_controls_and_table_fit_short_workstation(qt_app, size):
     window._switch_page(1)
     window.show()
     qt_app.processEvents()
-    for control in (window.search_btn, window.status_matrix, window.patient_excel_btn, window.load_selection_btn):
+    for control in (window.search_btn, window.status_matrix, window.patient_excel_btn, window.search_plan_btn):
         point = control.mapTo(window, control.rect().bottomRight())
         assert point.y() < window.height() - window.status_bar.height()
         assert point.x() < window.width()
@@ -113,4 +113,27 @@ def test_patient_details_retry_targets_only_displayed_patient(qt_app, tmp_path, 
     window._show_patient_details('DEMO-1')
     assert calls == [{'patient_ids': {'DEMO-1'}, 'retry_failed_only': True}]
     assert window.status_matrix.selected_patients() == ['DEMO-2']
+    window.close()
+
+
+def test_patient_detail_opens_correct_search_without_changing_checked_scope(qt_app, tmp_path, monkeypatch):
+    from archer_processor.gui.widgets.search_plan import SearchPlanDialog
+    window = loaded_window(tmp_path)
+    window.status_matrix.set_selected_patients(['DEMO-1'])
+    seen = []
+
+    def inspect(dialog):
+        assert dialog.details.toPlainText().startswith("Franklin:")
+        dialog.plan_button.click()
+        return 1
+
+    def inspect_plan(dialog):
+        seen.append((dialog.database.currentText(), dialog.variant.currentData().patient_id))
+        return 0
+
+    monkeypatch.setattr(PatientDetailsDialog, 'exec', inspect)
+    monkeypatch.setattr(SearchPlanDialog, 'exec', inspect_plan)
+    window.status_matrix.cell_activated.emit('DEMO-2', 'Franklin')
+    assert seen == [('Franklin', 'DEMO-2')]
+    assert window.status_matrix.selected_patients() == ['DEMO-1']
     window.close()

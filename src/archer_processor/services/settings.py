@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-import os
+import ntpath
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
@@ -9,6 +9,8 @@ from typing import Any
 from archer_processor.core import default_artifact_rules
 from archer_processor.core.rules import artifact_filter_rules, legacy_artifact_rules, merge_v7_artifacts
 from archer_processor.services import credentials
+from archer_processor.services.capture_areas import valid_areas
+from archer_processor.services.search_options import valid_preferences
 
 
 @dataclass(slots=True)
@@ -35,6 +37,8 @@ class AppSettings:
     browser_profile_root: str = ""
     mtbp_timeout_minutes: int = 20
     search_included_only: bool = True
+    search_preferences: dict[str, str] = field(default_factory=dict)
+    capture_areas: dict[str, list[str]] = field(default_factory=dict)
     gnomad_dataset: str = "gnomad_r2_1"
     mtbp_cancer_type: str = "Blood"
     last_processed_workbook: str = ""
@@ -68,7 +72,7 @@ class AppSettings:
         value = value.strip()
         if not value:
             return ""
-        directory = Path(os.path.expandvars(value)).expanduser()
+        directory = Path(ntpath.expandvars(value)).expanduser()
         if not directory.is_absolute():
             raise ValueError("Velg en absolutt mappebane for Edge-profiler.")
         directory = directory.resolve()
@@ -99,7 +103,11 @@ class AppSettings:
             for name in data.keys() & persisted_fields:
                 value, expected = data[name], getattr(defaults, name)
                 valid = type(value) is type(expected)
-                if type(expected) is int:
+                if name == "capture_areas":
+                    valid = valid_areas(value)
+                elif name == "search_preferences":
+                    valid = valid_preferences(value)
+                elif type(expected) is int:
                     valid = type(value) is int and value >= 0
                 elif isinstance(expected, list):
                     valid = isinstance(value, list)
@@ -194,6 +202,10 @@ class AppSettings:
         return settings
 
     def save(self) -> None:
+        if not valid_areas(self.capture_areas):
+            raise ValueError("Ugyldig bildeutsnitt. Velg utsnitt på nytt.")
+        if not valid_preferences(self.search_preferences):
+            raise ValueError("Ugyldig søkevalg. Gjenopprett standardvalgene.")
         self.browser_profile_root = self.normalize_browser_profile_root(self.browser_profile_root)
         self.browser_delay_seconds = max(0, int(self.browser_delay_seconds))
         self.browser_delay_max_seconds = max(

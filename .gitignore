@@ -47,6 +47,7 @@ outputs/
 *.fq.gz
 *.pdf
 !docs/brukerguide/VPM_Tolkning_Brukerguide.pdf
+!docs/brukerguide/VPM_Hurtigguide.pdf
 *.docx
 *.pptx
 

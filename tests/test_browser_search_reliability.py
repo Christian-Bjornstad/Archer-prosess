@@ -175,7 +175,8 @@ def test_clinvar_complete_different_identity_is_processed_without_render_wait(tm
 
     evidence = service._lookup_clinvar_variant(page, requested_variant(), tmp_path)
 
-    assert evidence.status == "not_found"
+    assert evidence.status == "manual_review"
+    assert evidence.raw["rejected_records"]
     assert len(evidence.raw["query_attempts"]) == 3
     assert page.visited.count(CLINVAR_URL) == 1
     assert page.waits == []
@@ -219,7 +220,8 @@ def test_clinvar_does_not_reopen_a_record_rejected_by_identity(tmp_path):
 
     evidence = service._lookup_clinvar_variant(page, requested_variant(), tmp_path)
 
-    assert evidence.status == "not_found"
+    assert evidence.status == "manual_review"
+    assert evidence.raw["rejected_records"]
     assert page.visited.count(CLINVAR_URL) == 1
     assert len(evidence.raw["query_attempts"]) == 3
 

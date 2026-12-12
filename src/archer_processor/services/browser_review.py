@@ -18,6 +18,8 @@ from PIL import Image, PngImagePlugin
 from archer_processor.core.highlights import is_automatic_database_skip
 from archer_processor.core.models import DatabaseEvidence, VariantRecord
 from archer_processor.core.variant_key_guard import validate_variant_keys
+from archer_processor.services.capture_areas import areas_for, capture_selected, valid_areas
+from archer_processor.services.search_options import preference_key, valid_preferences
 from archer_processor.services.genomic_notation import format_mtbp_grch37
 from archer_processor.services.mtbp_report_dom import MTBP_TABLE_ROWS_JS
 from archer_processor.services.capture_layout import expanded_capture_layout
@@ -133,6 +135,8 @@ class BrowserReviewService:
         stop_requested: Callable[[], bool] | None = None,
         pause_wait: Callable[[], None] | None = None,
         browser_background: bool = True,
+        search_preferences: dict[str, str] | None = None,
+        capture_areas: dict[str, list[str]] | None = None,
         capture_validator: Callable[[Path], CaptureValidation] = validate_capture,
     ) -> None:
         self.profile_root = profile_root or Path.home() / ".archer-prosess" / "browser_profiles"
@@ -161,6 +165,12 @@ class BrowserReviewService:
         self.stop_requested = stop_requested or (lambda: False)
         self.pause_wait = pause_wait or (lambda: None)
         self.browser_background = bool(browser_background)
+        self.capture_areas = deepcopy(capture_areas or {})
+        if not valid_areas(self.capture_areas):
+            raise ValueError("Ugyldig bildeutsnitt.")
+        self.search_preferences = dict(search_preferences or {})
+        if not valid_preferences(self.search_preferences):
+            raise ValueError("Ugyldig søkevalg.")
         self.capture_validator = capture_validator
         self.login_confirmed = False
         self._cosmic_cache: dict[tuple[str, ...], DatabaseEvidence] = {}
@@ -208,27 +218,59 @@ class BrowserReviewService:
         self._validate_database(database)
         return LOGIN_URLS[database]
 
-    def query_url(self, database: str, variant: VariantRecord) -> str:
+    def query_plan(self, database: str, variant: VariantRecord) -> list[str]:
+        """Ordered candidates shared by the local preview and the Edge workers."""
         self._validate_database(database)
+        choice = self.search_preferences.get(preference_key(database, variant))
         if database == "COSMIC":
-            cosmic_id = _cosmic_identifier(variant.cosmic_id)
-            if not cosmic_id:
-                return ""
-            return (
-                "https://cancer.sanger.ac.uk/cosmic/search?q="
-                f"{quote(cosmic_id, safe='')}"
-            )
+            identifiers = _cosmic_identifiers(variant.cosmic_id)
+            if choice:
+                identifiers.sort(key=lambda value: not value.startswith(choice.upper()))
+            return identifiers
         if database == "OncoKB":
-            candidates = _oncokb_query_urls(variant)
-            return candidates[0] if candidates else ""
+            urls = _oncokb_query_urls(variant)
+            if choice:
+                route = "/hgvsg/" if choice == "genomic" else "/gene/"
+                urls.sort(key=lambda url: route not in url)
+            return urls
+        if database == "MTBP":
+            primary, genomic = _mtbp_variant_query(variant), _mtbp_genomic_query(variant)
+            values = [genomic, primary] if choice == "genomic" else [primary, genomic]
+            return list(dict.fromkeys(value for value in values if value))
+
+        cdna = _cdna_change(variant.hgvsc)
+        gene = variant.symbol.strip()
+        transcript = variant.hgvsc.strip()
         if database == "ClinVar":
-            query = variant.hgvsc or _review_query(variant)
-            return (
-                "https://www.ncbi.nlm.nih.gov/clinvar/?term="
-                f"{quote(query, safe='')}"
-            )
+            queries = _clinvar_queries(variant)
+            preferred = {
+                "protein": _clinvar_protein_query(variant),
+                "gene_cdna": f"{gene} {cdna}" if gene and cdna else "",
+                "transcript": transcript,
+                "allele": _clinvar_allele_query(variant),
+            }.get(choice)
+        else:
+            queries = _franklin_queries(variant)
+            preferred = {
+                "genomic": next((q for q in queries if q.startswith("chr")), ""),
+                "transcript": transcript if ":" in transcript else "",
+                "gene_cdna": f"{gene}:{cdna}" if gene and cdna else "",
+            }.get(choice)
+        return list(dict.fromkeys([preferred, *queries])) if preferred else queries
+
+    def query_url(self, database: str, variant: VariantRecord) -> str:
+        candidates = self.query_plan(database, variant)
+        if not candidates:
+            return ""
+        first = candidates[0]
+        if database == "COSMIC":
+            return "https://cancer.sanger.ac.uk/cosmic/search?q=" + quote(first, safe="")
+        if database == "OncoKB":
+            return first
+        if database == "ClinVar":
+            return "https://www.ncbi.nlm.nih.gov/clinvar/?term=" + quote(first, safe="")
         if database == "Franklin":
-            return FRANKLIN_HOME_URL if _franklin_search_query(variant) else ""
+            return FRANKLIN_HOME_URL
         return LOGIN_URLS[database]
 
     def open_login(self, database: str, *, maximum_minutes: int = 30) -> str:
@@ -620,11 +662,17 @@ class BrowserReviewService:
         last_result = DatabaseEvidence(
             "OncoKB", "invalid_query", "Cannot build an OncoKB web query."
         )
-        for query_url in _oncokb_query_urls(variant):
+        for query_url in self.query_plan("OncoKB", variant):
             attempts.append(query_url)
-            last_result = self._lookup_oncokb_url(
-                page, variant, query_url, artifact_directory
-            )
+            try:
+                last_result = self._lookup_oncokb_url(
+                    page, variant, query_url, artifact_directory
+                )
+            except Exception as exc:
+                return DatabaseEvidence(
+                    "OncoKB", "error", f"OncoKB browser lookup failed: {exc}",
+                    url=query_url, raw={"query_attempts": attempts},
+                )
             last_result.raw["query_attempts"] = list(attempts)
             failure_kind = str(last_result.raw.get("failure_kind") or "")
             transcript_mismatch = transcript_mismatch or (
@@ -815,7 +863,7 @@ class BrowserReviewService:
         *,
         progress: Callable[[str], None] | None,
     ) -> DatabaseEvidence:
-        identifiers = _cosmic_identifiers(variant.cosmic_id)
+        identifiers = self.query_plan("COSMIC", variant)
         if not identifiers:
             return DatabaseEvidence(
                 "COSMIC",
@@ -839,17 +887,21 @@ class BrowserReviewService:
             )
             if cache_key in self._cosmic_cache:
                 result = deepcopy(self._cosmic_cache[cache_key])
+                result.raw.setdefault("cache_hits", []).append(cosmic_id)
                 if progress:
                     progress(f"COSMIC cache hit: {cosmic_id}")
             else:
                 candidate = replace(variant, cosmic_id=cosmic_id)
-                result = self._lookup_cosmic_with_retry(
-                    page,
-                    candidate,
-                    self.query_url("COSMIC", candidate),
-                    artifact_directory,
-                    progress=progress,
-                )
+                try:
+                    result = self._lookup_cosmic_with_retry(
+                        page, candidate, self.query_url("COSMIC", candidate),
+                        artifact_directory, progress=progress,
+                    )
+                except Exception as exc:
+                    return DatabaseEvidence(
+                        "COSMIC", "error", f"COSMIC browser lookup failed: {exc}",
+                        accession=cosmic_id, raw={"query_attempts": list(attempts)},
+                    )
                 if result.status == "found":
                     self._cosmic_cache[cache_key] = deepcopy(result)
             result.raw["query_attempts"] = list(attempts)
@@ -1227,9 +1279,26 @@ class BrowserReviewService:
         artifact_directory: Path,
     ) -> DatabaseEvidence:
         attempts: list[str] = []
+        rejected: list[dict[str, str]] = []
+        try:
+            result = self._resolve_clinvar_queries(page, variant, artifact_directory, attempts, rejected)
+        except Exception as exc:
+            result = DatabaseEvidence(
+                "ClinVar", "error", f"ClinVar website lookup failed: {exc}",
+                url=page.url, raw={"failure_stage": "website lookup"},
+            )
+        result.raw["query_attempts"] = attempts
+        if rejected:
+            result.raw["rejected_records"] = rejected
+        return result
+
+    def _resolve_clinvar_queries(
+        self, page: Any, variant: VariantRecord, artifact_directory: Path,
+        attempts: list[str], rejected: list[dict[str, str]],
+    ) -> DatabaseEvidence:
         rejected_records: set[str] = set()
         ambiguous_url = ""
-        for query in _clinvar_queries(variant):
+        for query in self.query_plan("ClinVar", variant):
             protein_fallback = query == _clinvar_protein_query(variant)
             attempts.append(query)
             query_url = (
@@ -1292,6 +1361,7 @@ class BrowserReviewService:
             )
             if not verification.accepted:
                 rejected_records.add(urlsplit(page.url).path.rstrip("/"))
+                rejected.append({"query": query, "reason": verification.reason, "url": page.url})
                 continue
             accession_match = re.search(
                 r"Accession:\s*(VCV\d+(?:\.\d+)?)", body_text, re.IGNORECASE
@@ -1308,9 +1378,15 @@ class BrowserReviewService:
                     "query_attempts": list(attempts),
                 },
             )
-            captured = self._capture_clinvar_result(
-                variant, evidence, page, artifact_directory
-            )
+            try:
+                captured = self._capture_clinvar_result(
+                    variant, evidence, page, artifact_directory
+                )
+            except Exception as exc:
+                evidence.status = "partial_capture"
+                evidence.raw["failure_stage"] = "capture"
+                evidence.summary = f"ClinVar-varianten ble kontrollert, men bildet mangler. {exc}"
+                return evidence
             captured.raw["query_attempts"] = list(attempts)
             return captured
         if ambiguous_url:
@@ -1320,6 +1396,12 @@ class BrowserReviewService:
                 "website fallbacks did not resolve the ambiguity; manual selection is required.",
                 accession=_review_query(variant), url=ambiguous_url,
                 raw={"query_attempts": list(attempts)},
+            )
+        if rejected:
+            return DatabaseEvidence(
+                "ClinVar", "manual_review",
+                "ClinVar viste en annen variant. Kontroller søket og den avviste posten.",
+                accession=_review_query(variant), url=rejected[-1]["url"],
             )
         return DatabaseEvidence(
             "ClinVar",
@@ -1385,6 +1467,41 @@ class BrowserReviewService:
                 self._interruptible_page_wait(page, 250)
         raise _ClinVarRenderingTimeout(diagnostics)
 
+    def _capture_chosen_area(
+        self, page: Any, variant: VariantRecord, evidence: DatabaseEvidence, directory: Path
+    ) -> DatabaseEvidence:
+        from uuid import uuid4
+
+        groups = areas_for(self.capture_areas, evidence.database)
+        base = self._screenshot_path(directory, evidence.database, variant)
+        # A retry must never overwrite images referenced by an earlier report.
+        path = base.with_name(f"{base.stem}-{uuid4().hex}.png")
+        evidence.raw["capture_area"] = groups[0]
+        evidence.raw["capture_areas"] = groups
+        images = []
+        for index, keys in enumerate(groups, 1):
+            target = path if index == 1 else path.with_name(f"{path.stem}-{index}.png")
+            try:
+                if evidence.url != page.url:
+                    raise ValueError("Resultatsiden har endret seg etter variantkontrollen.")
+                capture_selected(page, evidence.database, keys, target, self.capture_validator)
+            except Exception as exc:
+                for image in images:
+                    Path(image["path"]).unlink(missing_ok=True)
+                evidence.status = "partial_capture"
+                evidence.raw["failure_stage"] = "capture"
+                evidence.summary += f" Valgt bildeutsnitt {index}/{len(groups)} kunne ikke brukes. {exc}"
+                return evidence
+            images.append({"label": f"{evidence.database} · utsnitt {index}/{len(groups)}",
+                           "path": str(target), "url": page.url})
+        evidence.raw.update({
+            "captured_at": datetime.now(timezone.utc).isoformat(),
+            "screenshot": str(path),
+            "screenshots": images,
+        })
+        self._write_audit(evidence, path.with_suffix(".audit.json"))
+        return evidence
+
     def _capture_clinvar_result(
         self,
         variant: VariantRecord,
@@ -1392,6 +1509,8 @@ class BrowserReviewService:
         page: Any,
         artifact_directory: Path,
     ) -> DatabaseEvidence:
+        if "ClinVar" in self.capture_areas:
+            return self._capture_chosen_area(page, variant, api_evidence, artifact_directory)
         title = page.locator("main div.functions-container")
         summary = page.locator("#germline-somatic-info")
         title.wait_for(state="visible", timeout=self.navigation_timeout_ms)
@@ -1698,7 +1817,7 @@ class BrowserReviewService:
         started_at = time.monotonic()
         query_attempts: list[str] = []
         query_timings: list[dict[str, str | float]] = []
-        queries = _franklin_queries(variant)
+        queries = self.query_plan("Franklin", variant)
         evidence = DatabaseEvidence(
             "Franklin",
             "invalid_query",
@@ -1708,7 +1827,7 @@ class BrowserReviewService:
         for query_index, query in enumerate(queries, start=1):
             query_attempts.append(query)
             if progress and query_index > 1:
-                progress(f"Franklin: retrying with GRCh37 genomic query {query}")
+                progress(f"Franklin: retrying with alternative query {query}")
             query_started_at = time.monotonic()
             evidence = self._search_franklin_query(
                 page,
@@ -1723,6 +1842,7 @@ class BrowserReviewService:
                     "query": query,
                     "status": evidence.status,
                     "duration_seconds": round(query_elapsed, 3),
+                    "submitted": evidence.raw.get("submitted", True),
                 }
             )
             if progress:
@@ -1767,6 +1887,7 @@ class BrowserReviewService:
     ) -> DatabaseEvidence:
         _, _, browser_timeout = self._browser_api()
         last_text = ""
+        submitted = False
         failure_kind = ProviderFailureKind.TRANSIENT
         stage = "opening the Franklin search page"
         try:
@@ -1787,6 +1908,7 @@ class BrowserReviewService:
             stage = "submitting the Franklin query"
             search.fill(query)
             search.press("Enter")
+            submitted = True
             dismissed = dismiss_franklin_onboarding(page)
             if dismissed and progress:
                 progress("Franklin: skipped optional first-use material dialog")
@@ -1865,6 +1987,7 @@ class BrowserReviewService:
             raw={
                 "failure_kind": failure_kind.value,
                 "failure_stage": stage,
+                "submitted": submitted,
                 "visible_text_preview": last_text[:12_000],
             },
         )
@@ -2290,6 +2413,9 @@ class BrowserReviewService:
                         complete_submission=False,
                     )[self.variant_key(variant)]
                     evidence.raw["analysis_id"] = analysis_id
+                    for field in ("clicked_queries", "cancer_type"):
+                        if field in timed_out.raw:
+                            evidence.raw[field] = timed_out.raw[field]
                     self._publish_mtbp_results({self.variant_key(variant): evidence})
                     evidence.accession = timed_out.accession
                     screenshot_path = None
@@ -2384,6 +2510,7 @@ class BrowserReviewService:
         parsed: dict[str, DatabaseEvidence] = {}
         query_pairs: list[tuple[VariantRecord, str]] = []
         initial_query_attempts: dict[str, list[str]] = {}
+        clicked: dict[str, list[str]] = {}
         learned_fallback_keys: set[str] = set()
         for variant in variants:
             query, attempts, learned_fallback = self._mtbp_initial_query(variant)
@@ -2501,6 +2628,8 @@ class BrowserReviewService:
                             "MTBP submission button was not ready; no new batch was clicked."
                         )
                     run_button.click()
+                    for candidate, submitted in active_pairs:
+                        clicked.setdefault(self.variant_key(candidate), []).append(submitted)
                     submission_clicked = True
                     validation_text = self._wait_for_mtbp_acceptance(page)
                     if not validation_text:
@@ -2525,8 +2654,12 @@ class BrowserReviewService:
                             query_attempts[key],
                             unmapped,
                         )
+                        if not fallback and query == _mtbp_genomic_query(variant):
+                            fallback = next((candidate for candidate in self.query_plan("MTBP", variant)
+                                             if candidate not in query_attempts[key]), "")
                         if fallback and fallback != query:
-                            self._mtbp_rejected_transcript_queries.add(query)
+                            if query != _mtbp_genomic_query(variant):
+                                self._mtbp_rejected_transcript_queries.add(query)
                             query_attempts[key].append(fallback)
                             replacement_by_key[key] = (variant, fallback)
                             fallback_keys.add(key)
@@ -2665,6 +2798,8 @@ class BrowserReviewService:
                             "analysis_id": analysis_id,
                             "submitted_query": query,
                             "query_attempts": query_attempts[key],
+                            "clicked_queries": clicked.get(key, []),
+                            "cancer_type": self.mtbp_cancer_type,
                             "captured_at": captured_at,
                             "remote_report_preflight_cleanup": preflight_cleanup,
                             "screenshot": str(screenshot_path or ""),
@@ -2815,6 +2950,9 @@ class BrowserReviewService:
                 )
                 results[key] = evidence
         finally:
+            for key, item in results.items():
+                item.raw["clicked_queries"] = clicked.get(key, [])
+                item.raw["cancer_type"] = self.mtbp_cancer_type
             if context is not None:
                 try:
                     context.close()
@@ -2825,7 +2963,8 @@ class BrowserReviewService:
     def _mtbp_initial_query(
         self, variant: VariantRecord
     ) -> tuple[str, list[str], bool]:
-        primary = _mtbp_variant_query(variant)
+        plan = self.query_plan("MTBP", variant)
+        primary = plan[0] if plan else ""
         if not primary:
             return "", [], False
         if primary not in self._mtbp_rejected_transcript_queries:
@@ -3188,6 +3327,11 @@ class BrowserReviewService:
             body_text = page.locator("body").inner_text(
                 timeout=self.navigation_timeout_ms
             )
+            if database == "OncoKB" and database in self.capture_areas:
+                parsed = parse_oncokb_page(body_text, variant, current_url)
+                if parsed.status != "found":
+                    return parsed
+                return self._capture_chosen_area(page, variant, parsed, artifact_directory)
             screenshot_path = self._screenshot_path(
                 artifact_directory, database, variant
             )
@@ -4541,18 +4685,22 @@ def _contains_hgvs_change(text: str, change: str) -> bool:
     ))
 
 
+def _clinvar_allele_query(variant: VariantRecord) -> str:
+    identity = genomic_identity(variant)
+    if not identity or not all(re.fullmatch(r"[ACGT]+", allele) for allele in (
+        identity.reference, identity.alternate
+    )):
+        return ""
+    return (f"{identity.chromosome}:{identity.position}:{identity.reference}:"
+            f"{identity.alternate}(GRCh37)")
+
+
 def _clinvar_queries(variant: VariantRecord) -> list[str]:
     queries: list[str] = []
     identity = genomic_identity(variant)
     indel = bool(identity and len(identity.reference) != len(identity.alternate))
-    if indel and identity and all(re.fullmatch(r"[ACGT]+", allele) for allele in (
-        identity.reference, identity.alternate
-    )):
-        # NCBI's exact allele search supports VCF anchors and an explicit assembly.
-        queries.append(
-            f"{identity.chromosome}:{identity.position}:{identity.reference}:"
-            f"{identity.alternate}(GRCh37)"
-        )
+    if indel and (allele := _clinvar_allele_query(variant)):
+        queries.append(allele)
     protein_query = _clinvar_protein_query(variant)
     if protein_query:
         queries.append(protein_query)
@@ -5183,16 +5331,7 @@ def _mtbp_variant_query(variant: VariantRecord) -> str:
         return f"{variant.symbol}:{cdna}"
     if variant.symbol and protein:
         return f"{variant.symbol}:p.{protein}"
-    if variant.genomic_location and variant.ref_allele and variant.alt_allele:
-        try:
-            chromosome, position = variant.genomic_location.split(":", 1)
-            chromosome = chromosome if chromosome.lower().startswith("chr") else f"chr{chromosome}"
-            ref = variant.ref_allele.split("/", 1)[0]
-            alt = variant.alt_allele.split("/", 1)[-1]
-            return f"{chromosome}:g.{position.split('-', 1)[0]}{ref}>{alt}"
-        except ValueError:
-            return ""
-    return ""
+    return _mtbp_genomic_query(variant)
 
 
 def _mtbp_uncertain_submission_evidence(

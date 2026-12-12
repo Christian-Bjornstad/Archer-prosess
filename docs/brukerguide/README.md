@@ -1,4 +1,16 @@
-# Norsk brukerguide for VPM Tolkning
+# VPM Tolkning · testversjon 0.2.0.dev1
+
+Bruk den nye hurtigguiden når du har knappen **Søk og skjermbilder**.
+Den viser import, søkevalg for alle fem kildene, bildeutsnitt og kontroll av vedlegg.
+
+- [Hurtigguide i PDF, seks sider](VPM_Hurtigguide.pdf)
+- [Hurtigguide i nettleseren, alle bilder innebygd](VPM_Hurtigguide.html)
+- [Detaljert søkegrunnlag og lokal utprøving](../sokevalg.md)
+
+## Arkiv for tidligere versjon med manuelle X-valg
+
+Dokumentene nedenfor beskriver eldre programvare. Trinn for filvalg, X og
+skjulte rader er utgått i testversjonen.
 
 Guiden forklarer arbeidsflyten fra Archer-eksport til pasientrapport med detaljerte
 trinn, 22 unike skjermbilder, røde rammer og nummererte markeringer.

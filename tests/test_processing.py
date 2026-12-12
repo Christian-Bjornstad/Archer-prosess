@@ -15,7 +15,7 @@ from archer_processor.core.models import DatabaseEvidence
 from archer_processor.core.highlights import is_automatic_database_skip
 from archer_processor.io import ArcherTsvReader
 from archer_processor.reports import ExcelReportWriter
-from archer_processor.services import DatabaseSearchService, ProcessedWorkbookLoader, load_database_skip_keys
+from archer_processor.services import DatabaseSearchService, ProcessedWorkbookLoader
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sample_variants.tsv"
@@ -223,9 +223,7 @@ def test_excel_export_preserves_raw_columns_and_adds_database_columns(tmp_path):
     )
     workbook.close()
 
-    assert headers[0] == "Skip Database Search (X)"
-    assert headers[1 : len(raw_headers) + 1] == raw_headers
-    assert headers[len(raw_headers) + 1 :] == ["Run_dato"]
+    assert headers == [*raw_headers, "Run_dato"]
     assert not any(header.endswith(" Evidence") for header in headers)
     assert row[headers.index("Run_dato")] == "2026_07_26"
     assert workbook.sheetnames[-1] == "_Evidence"
@@ -297,23 +295,24 @@ def test_review_workbook_omits_who_genes(tmp_path):
         workbook.close()
 
 
-def test_database_selection_sheet_round_trips_x_marks(tmp_path):
+def test_legacy_omissions_survive_rewrite_without_a_visible_selector(tmp_path):
     output = tmp_path / "review.xlsx"
     result = VariantProcessor().process(FIXTURE, "2026-07-26", output)
-    skipped_key = DatabaseSearchService().variant_key(result.variants[1])
-
-    ExcelReportWriter().write(
-        result, output, database_skip_keys={skipped_key}
-    )
-
+    ExcelReportWriter().write(result, output)
     workbook = openpyxl.load_workbook(output)
-    worksheet = workbook["With Artifacts"]
-    assert worksheet["A1"].value == "Skip Database Search (X)"
-    assert worksheet["A3"].value == "X"
+    sheet = workbook["With Artifacts"]
+    assert sheet["A1"].value == "Sample"
+    skipped = f"{sheet['A5'].value}|{sheet.cell(5, [c.value for c in sheet[1]].index('HGVSc') + 1).value}"
+    sheet.insert_cols(1)
+    sheet["A1"] = "Skip Database Search (X)"
+    sheet["A5"] = "x"
+    workbook.save(output)
     workbook.close()
-    loaded = load_database_skip_keys(output)
-    assert skipped_key in loaded
-    assert DatabaseSearchService().variant_key(result.variants[0]) in loaded
+    state = ProcessedWorkbookLoader().load(output)
+    assert state.database_skip_keys == {skipped}
+    ExcelReportWriter().write(state.result, output, database_skip_keys=state.database_skip_keys)
+    assert openpyxl.load_workbook(output)["With Artifacts"]["A1"].value == "Sample"
+    assert ProcessedWorkbookLoader().load(output).database_skip_keys == {skipped}
 
 
 def test_excel_export_writes_artifact_removed_sheet(tmp_path):
@@ -372,7 +371,7 @@ def test_excel_export_keeps_row_coloring_on_raw_sheets(tmp_path):
     with_artifacts = workbook["With Artifacts"]
     artifacts_removed = workbook["Artifacts Removed"]
     by_sample = {
-        row[1].value: row[1].fill.fgColor.rgb
+        row[0].value: row[0].fill.fgColor.rgb
         for row in with_artifacts.iter_rows(min_row=2)
     }
     removed_by_sample = {
@@ -405,9 +404,9 @@ def test_excel_export_uses_light_orange_for_asxl1_five_to_five_point_five_percen
         row = next(
             item
             for item in with_artifacts.iter_rows(min_row=2)
-            if item[1].value == asxl1.sample
+            if item[0].value == asxl1.sample
         )
-        assert row[1].fill.fgColor.rgb == "00F4B183"
+        assert row[0].fill.fgColor.rgb == "00F4B183"
         removed_samples = {
             item[0].value
             for item in workbook["Artifacts Removed"].iter_rows(min_row=2)
@@ -445,7 +444,7 @@ def test_excel_review_layout_hides_reference_columns_and_keeps_evidence_compact(
     ws = workbook["With Artifacts"]
     headers = [cell.value for cell in ws[1]]
     report_column = headers.index("Report") + 1
-    assert ws.freeze_panes == "G2"
+    assert ws.freeze_panes == "F2"
     assert ws.column_dimensions[openpyxl.utils.get_column_letter(report_column)].hidden
     assert all(not ws.row_dimensions[row].hidden for row in range(2, ws.max_row + 1))
     assert "OncoKB Evidence" not in headers

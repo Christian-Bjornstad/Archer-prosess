@@ -13,11 +13,16 @@ Excel-vedlegg i én arbeidsflyt. Archer-eksporter fra v6 og v7 støttes.
 Appen er et tolkningsverktøy. Funn, variantidentitet, referanselister og rapporter
 må kontrolleres av kvalifisert personell før klinisk bruk.
 
-- [Illustrert brukerguide med PDF og nettleserversjon](docs/brukerguide/README.md)
+- [Hurtigguide for testversjonen med PDF og nettleserversjon](docs/brukerguide/README.md)
 - [Redigerbare artefakt- og WHO-lister](reference_lists/README.md)
 - [Lagring, innlogging og feilsøking](docs/drift.md)
 
 ## Krav og installasjon
+
+Denne grenen er en testversjon. Prøv den i et eget testmiljø med syntetiske data.
+Innstillinger og Edge-profiler tilhører Windows-brukeren og deles mellom installasjoner.
+Velg en egen rapportmappe for testen. Bruk kopier hvis du tester gjenåpning.
+
 
 Du trenger Windows, Python 3.11 eller nyere, Microsoft Edge og tilgang til
 databasene du vil bruke. Excel brukes til manuell gjennomgang av arbeidsbøkene.
@@ -28,7 +33,7 @@ wheel-filen for versjonen du skal bruke:
 
 ```powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .\archer_prosess-0.1.0-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install .\archer_prosess-0.2.0.dev1-py3-none-any.whl
 .\.venv\Scripts\vpm-tolkning.exe
 ```
 
@@ -39,15 +44,20 @@ Windows-installer følger ikke med. Ved installasjon fra kildekode, se
 
 ## Arbeidsflyt
 
-1. Importer en Archer-TSV og opprett Excel-arbeidsboken for gjennomgang.
-2. Gå gjennom **With Artifacts** i Excel. Sett `X` i **Skip Database Search (X)**
-   for varianter som ikke skal søkes opp, og lagre filen.
-3. Last den gjennomgåtte arbeidsboken inn igjen i appen.
-4. Velg kilder under **Kilder og søk**, og kontroller innloggingen.
-5. Start søket. Med avkryssede pasienter behandles disse først; deres vedlegg
-   genereres etter at evidensen er lagret i arbeidsboken. Uten avkryssing
+1. Velg **Ny analyse · TSV** og kontroller sekvenseringsdatoen. **Opprett analyse**
+   lager Excel-filen i **Innstillinger → Referanselister → Rapportmappe**.
+   Hvis navnet eller bildemappen finnes, velger appen et nytt nummer.
+2. Velg **Til kilder og søk**. Du kan åpne Excel for kontroll, men lukk filen før søket.
+   Nye arbeidsbøker har ingen X-kolonne for søk. Ved gjenåpning beholdes tidligere
+   utelatelser. Automatiske filtre og valget **Bare inkluderte** gjelder fortsatt.
+3. Bruk **Søk og skjermbilder** for å se mulige søk og siste lagrede forsøk
+   for en variant. Velg første søk per kilde for DUP eller øvrige varianter.
+   For ClinVar og OncoKB kan du også velge ett til fem utsnitt på en fast eksempelside i Edge.
+   [Slik fungerer søk og bildeutsnitt](docs/sokevalg.md).
+4. Velg kilder og kontroller innloggingen. Start søket. Med avkryssede pasienter
+   behandles disse først og vedlegg lages etter lagring. Uten avkryssing
    fortsetter søket med uferdige oppslag for alle pasienter.
-6. Kontroller resultatene og bildene. **Vedlegg for …** lager vedlegg manuelt
+5. Kontroller resultatene og bildene. **Vedlegg for …** lager vedlegg manuelt
    for avkryssede pasienter, eller for alle hvis ingen er avkrysset.
 
 Avkryssing bestemmer arbeidsomfanget; markering av en rad bestemmer hvilken

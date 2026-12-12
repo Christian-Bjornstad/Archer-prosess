@@ -125,7 +125,7 @@ def test_import_fields_do_not_overlap_in_short_window(qt_app):
     window.show()
     qt_app.processEvents()
     previous_bottom = -1
-    for control in (window.input_edit, window.output_edit, window.run_date):
+    for control in (window.input_edit, window.output_label, window.run_date):
         top = control.mapTo(window.import_scroll.widget(), control.rect().topLeft()).y()
         assert control.height() >= 44
         assert top > previous_bottom
@@ -295,7 +295,7 @@ def test_evidence_has_run_queue_without_redundant_retry_button(qt_app):
     from PyQt6.QtWidgets import QLabel
     window = MainWindow()
     labels = {label.text() for label in window.database_scroll.findChildren(QLabel)}
-    assert "Ingen review-fil lastet" in labels
+    assert "Ingen analyse åpnet" in labels
     assert "Research queue" not in labels
     assert not hasattr(window, "rerun_failed_btn")
     window._set_busy("Searching")
@@ -358,7 +358,7 @@ def test_input_folder_sets_sequencing_date(qt_app, tmp_path):
     assert window.run_date.date().toString("yyyy-MM-dd") == "2026-09-19"
 
     window.input_edit.setText(str(tmp_path / "variants.tsv"))
-    window.output_edit.setText(str(tmp_path / "2026_09_20_VPM_review.xlsx"))
+    window.input_edit.setText(str(tmp_path / "2026_09_20_VPM" / "variants.tsv"))
     assert window.run_date.date().toString("yyyy-MM-dd") == "2026-09-20"
 
 
@@ -412,7 +412,7 @@ def test_matrix_tracks_source_completion_failure_and_search_scope(qt_app, tmp_pa
     assert window.status_matrix.item(0, clinvar_column).text() == "Søker"
     window._search_evidence_updated({key: [DatabaseEvidence("ClinVar", "found", "ok")]})
     window._source_state_changed(variant.patient_id, "ClinVar", False)
-    assert window.status_matrix.item(0, clinvar_column).text() == "Utført"
+    assert window.status_matrix.item(0, clinvar_column).text() == "Treff 1"
 
     monkeypatch.setattr(window, "_auto_rewrite_workbook", lambda: None)
     monkeypatch.setattr("archer_processor.gui.app.QMessageBox.critical", lambda *args: None)
@@ -449,7 +449,8 @@ def test_mtbp_result_stays_visible_when_workbook_write_is_denied(qt_app, tmp_pat
     monkeypatch.setattr('archer_processor.gui.app.QMessageBox.warning', lambda *a: None)
     assert window._try_write_evidence_workbook(show_errors=False) is False
     column = 2 + window.databases.index('MTBP')
-    assert 'Found: 1' in window.status_matrix.item(0, column).text()
+    assert 'Søker\nTreff 1' == window.status_matrix.item(0, column).text()
+    window._source_state_changed(variant.patient_id, 'MTBP', False)
     assert window.workbook_write_pending
     assert window.evidence[key][0].raw['lookup_status'] == 'found'
 
@@ -460,7 +461,7 @@ def test_mtbp_result_stays_visible_when_workbook_write_is_denied(qt_app, tmp_pat
     worker.failed.connect(window._background_workbook_failed)
     worker.run()
     window._background_workbook_thread_finished()
-    assert 'Found: 1' in window.status_matrix.item(0, column).text()
+    assert 'Prøv igjen\nTreff 1' == window.status_matrix.item(0, column).text()
     assert window.workbook_write_pending
     window.close()
 
@@ -1225,7 +1226,7 @@ def test_processed_workbook_can_resume_into_review_pages(qt_app, tmp_path, monke
     assert window.status_badge.text() == "Workbook loaded"
     assert window.resume_edit.text() == str(output)
     assert "Gjenåpnet 5 varianter" in window.resume_status.text()
-    assert not window.included_only_check.isChecked()
+    assert window.included_only_check.isChecked() == window.settings.search_included_only
     assert window.settings.last_processed_workbook == str(output)
     assert saved == [True]
     assert messages[0][1] == "Analysis restored"

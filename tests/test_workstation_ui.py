@@ -52,11 +52,10 @@ def test_browser_readiness_and_queue_inputs_locked_during_search(window):
     window._set_busy("Searching")
     assert not window.check_sessions_btn.isEnabled()
     assert not window.validate_btn.isEnabled()
-    assert not window.load_selection_btn.isEnabled()
+    assert not window.search_plan_btn.isEnabled()
     assert not window.included_only_check.isEnabled()
     assert all(not check.isEnabled() for check in window.db_checks.values())
     window.input_edit.setText(".")
-    window.output_edit.setText("review.xlsx")
     assert not window.process_btn.isEnabled()
     window._set_ready()
     assert window.check_sessions_btn.isEnabled()
@@ -69,7 +68,7 @@ def test_local_tsv_selection_sets_output_without_starting_work(window, tmp_path)
     input_path.write_text("synthetic only", encoding="utf-8")
     window._open_analysis_file(str(input_path))
     assert window.input_edit.text() == str(input_path)
-    assert Path(window.output_edit.text()) == tmp_path / "variants_VPM_review.xlsx"
+    assert Path(window.output_label.text()) == tmp_path / "variants_VPM_review.xlsx"
     assert window.processing_thread is None
     assert window.tabs.currentIndex() == 0
     assert window.process_btn.isEnabled()
@@ -86,7 +85,6 @@ def test_file_selection_ignored_while_operation_owns_analysis(window, tmp_path):
 
 def test_input_must_be_file_not_existing_directory(window, tmp_path):
     window.input_edit.setText(str(tmp_path))
-    window.output_edit.setText(str(tmp_path / "review.xlsx"))
     assert not window.process_btn.isEnabled()
 
 
@@ -260,3 +258,11 @@ def test_narrow_table_keeps_status_text_readable_by_allowing_horizontal_scroll(w
     assert window.status_matrix.columnWidth(column) >= window.status_matrix.fontMetrics().horizontalAdvance(label) + 24
     assert window.status_matrix.columnWidth(0) >= 160
     assert window.status_matrix.horizontalScrollBar().maximum() > 0
+
+
+def test_single_pending_variant_is_shown_as_one_variant(window, tmp_path):
+    window.result = ProcessingResult(tmp_path / "a.tsv", None, "2026-10-07", [variant()], [])
+    window._update_evidence_summary()
+    assert "1 ventende variant" in window.search_btn.text()
+    assert "1 ventende varianter" not in window.search_btn.text()
+    assert "1 varianter" not in window.selection_status.text()

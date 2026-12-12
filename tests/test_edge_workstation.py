@@ -84,6 +84,8 @@ def test_active_evidence_profile_is_not_launched_or_closed(tmp_path, monkeypatch
 def test_diagnostics_reports_only_proxy_names_and_does_not_start_browser(monkeypatch):
     from archer_processor.services import edge_diagnostics
 
+    # This test checks diagnostics with Edge installed, independently of the host OS.
+    monkeypatch.setattr(edge_cdp, "find_edge_executable", lambda: Path("msedge.exe"))
     monkeypatch.setattr(edge_diagnostics, "_read_edge_policy_values", lambda: [("RemoteDebuggingAllowed", 1, "HKLM")])
     monkeypatch.setenv("HTTPS_PROXY", "http://secret-user:secret-password@proxy.example:8080")
     monkeypatch.setattr(edge_cdp.subprocess, "Popen", lambda *args, **kwargs: pytest.fail("Read-only diagnostics must not launch"))
@@ -236,6 +238,7 @@ def test_only_explicit_connection_refusal_confirms_stale_profile(tmp_path, monke
 
 def test_closed_loopback_listener_does_not_block_a_stale_profile(tmp_path):
     import socket
+    import sys
 
     # Keep the port reserved without listening so no other service can take it.
     # Windows can take about two seconds to return WinError 10061; a half-second
@@ -243,6 +246,10 @@ def test_closed_loopback_listener_does_not_block_a_stale_profile(tmp_path):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reserved:
         reserved.bind(('127.0.0.1', 0))
         port = reserved.getsockname()[1]
+        # Darwin times out on a bound, non-listening socket. Release it to
+        # exercise ECONNREFUSED. Timeouts must continue to block profile use.
+        if sys.platform == "darwin":
+            reserved.close()
         announcement = tmp_path / 'DevToolsActivePort'
         original = f'{port}\n/devtools/browser/stale\n'
         announcement.write_text(original)

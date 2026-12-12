@@ -60,7 +60,7 @@ def test_processed_workbook_restores_variants_x_marks_and_evidence(tmp_path):
     assert state.result.output_path == output.resolve()
     assert state.result.total_count == result.total_count
     assert manual_skip in state.database_skip_keys
-    assert f"{result.variants[0].sample}|{result.variants[0].hgvsc}" in state.database_skip_keys
+    assert state.database_skip_keys == {manual_skip}
     restored = {item.database: item for item in state.evidence[key]}
     assert restored["ClinVar"].status == "verification_required"
     assert restored["OncoKB"].clinical_significance == "Likely Oncogenic"

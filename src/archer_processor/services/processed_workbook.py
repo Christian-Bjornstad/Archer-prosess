@@ -73,9 +73,9 @@ class ProcessedWorkbookLoader:
             if len(header_values) != len(set(header_values)):
                 raise ValueError("The processed workbook contains duplicate column names.")
             headers = {header: index for index, header in enumerate(header_values)}
-            missing = sorted(
-                (self.reader.required_columns | {SKIP_HEADER}) - set(headers)
-            )
+            if SKIP_HEADER not in headers and "_Evidence" not in workbook.sheetnames:
+                raise ValueError("Velg en arbeidsbok opprettet av VPM Tolkning.")
+            missing = sorted(self.reader.required_columns - set(headers))
             if missing:
                 raise ValueError(
                     "The processed workbook is missing required columns: "
@@ -96,6 +96,12 @@ class ProcessedWorkbookLoader:
             variants: list[VariantRecord] = []
             total_rows = max(1, worksheet.max_row - 1)
             skip_keys: set[str] = set()
+            if "_LegacySkips" in workbook.sheetnames:
+                skip_keys.update(
+                    self._text(row[0])
+                    for row in workbook["_LegacySkips"].iter_rows(values_only=True)
+                    if row and row[0]
+                )
             cell_evidence: dict[str, dict[str, str]] = {}
             stored_evidence: dict[str, list[DatabaseEvidence]] = {}
             if "_Evidence" in workbook.sheetnames:
@@ -140,7 +146,7 @@ class ProcessedWorkbookLoader:
                         len(variants), total_rows, f"Reading variant {len(variants)}"
                     )
                 key = self._variant_key(variant)
-                if self._text(row[headers[SKIP_HEADER]]).casefold() == "x":
+                if SKIP_HEADER in headers and self._text(row[headers[SKIP_HEADER]]).casefold() == "x":
                     skip_keys.add(key)
                 cell_evidence[key] = {
                     database: self._text(row[column_index])
@@ -231,6 +237,9 @@ class ProcessedWorkbookLoader:
             return None
         _, payload = selected
         raw = payload.get("raw")
+        raw = dict(raw) if isinstance(raw, dict) else {}
+        if isinstance(payload.get("query_attempts"), list) and payload["query_attempts"]:
+            raw.setdefault("query_attempts", payload["query_attempts"])
         evidence = DatabaseEvidence(
             database=database,
             status=self._text(payload.get("status")) or "found",
@@ -238,7 +247,7 @@ class ProcessedWorkbookLoader:
             accession=self._text(payload.get("accession")),
             clinical_significance=self._text(payload.get("clinical_significance")),
             url=self._text(payload.get("url")),
-            raw=raw if isinstance(raw, dict) else {},
+            raw=raw,
         )
         return migrate_loaded_evidence(evidence, artifact_root)
 

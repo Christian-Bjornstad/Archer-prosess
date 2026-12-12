@@ -41,16 +41,16 @@ def test_v7_export_and_resume_follow_template(tmp_path):
     result = VariantProcessor().process(v7_input(tmp_path), "2026-10-05")
     path = ExcelReportWriter().write(result, tmp_path / "review.xlsx")
     workbook = load_workbook(path)
-    for title, offset in [("With Artifacts", 1), ("Artifacts Removed", 0)]:
+    for title in ("With Artifacts", "Artifacts Removed"):
         ws = workbook[title]
         headers = [c.value for c in ws[1]]
-        assert headers[offset:offset + 108] == LAYOUT["columns"]
-        assert headers[offset + 108] == "Run date"
-        assert ws.freeze_panes == ("J1" if offset else "I1")
+        assert headers[:108] == LAYOUT["columns"]
+        assert headers[108] == "Run date"
+        assert ws.freeze_panes == "I1"
         hidden = {c.value for c in ws[1] if ws.column_dimensions[c.column_letter].hidden}
         assert hidden == set(LAYOUT["hidden_columns"])
     ws = workbook["With Artifacts"]
-    assert ws.cell(2, 110).value == "2026_10_05"
+    assert ws.cell(2, 109).value == "2026_10_05"
     state = ProcessedWorkbookLoader().load(path)
     assert state.result.archer_version == "v7"
     assert state.result.run_date == "2026-10-05"

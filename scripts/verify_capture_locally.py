@@ -39,7 +39,8 @@ def main():
                 # Edge applies the display colour profile (pure CSS red can
                 # become e.g. 242/0/0). Uniformity verifies the crop edges.
                 assert red[0] == red[1] and red[0] > 200
-                assert green == blue == (0, 0)
+                # Display P3 can also map sRGB red to (235, 50, 35).
+                assert green[0] == green[1] < 60 and blue[0] == blue[1] < 60
                 print(f"PASS zoom={zoom}: {image.size}")
         html = """<html><body style="margin:0"><h1>Patient report</h1>
         <div class="accordion-item"><h2 style="background:cyan">Putative unknown variants</h2>

@@ -434,3 +434,13 @@ def test_invalid_gui_provider_is_rejected_before_settings_or_browser_side_effect
     assert window.browser_thread is None
     assert window.session_check_thread is None
     assert not window._operation_active
+
+
+def test_unconfirmed_sources_named_after_session_check(window):
+    window._session_check_scope = ("ClinVar", "COSMIC", "Franklin")
+    results = [BrowserSessionStatus(db, status, "demo") for db, status in
+               [("ClinVar", "public"), ("COSMIC", "login_required"), ("Franklin", "unknown")]]
+    window._session_check_finished(results)
+    summary = window.session_check_summary.text()
+    assert "COSMIC" in summary and "Franklin" in summary and "1/3" in summary
+    assert "ClinVar" not in summary

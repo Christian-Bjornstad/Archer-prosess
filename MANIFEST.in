@@ -8,7 +8,8 @@ include reference_lists/README.md
 
 # Ship maintained user and contributor material with the source, not the runtime wheel.
 include README.md CONTRIBUTING.md LICENSE THIRD_PARTY_NOTICES.md
-include docs/drift.md
+include docs/drift.md docs/sokevalg.md
+include docs/brukerguide/VPM_Hurtigguide.html docs/brukerguide/VPM_Hurtigguide.pdf
 include docs/assets/vpm-tolkning-evidence.png
 include docs/brukerguide/README.md
 include docs/brukerguide/VPM_Tolkning_Brukerguide.html
@@ -16,4 +17,5 @@ include docs/brukerguide/VPM_Tolkning_Brukerguide.pdf
 include docs/brukerguide/guideinnhold.json
 recursive-include docs/brukerguide/bilder *.png
 include scripts/verify_capture_locally.py
+include scripts/verify_capture_areas.py
 include scripts/verify_provider_recovery_dom.py

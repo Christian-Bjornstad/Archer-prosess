@@ -71,7 +71,6 @@ from archer_processor.services import (
     RETRYABLE_EVIDENCE_STATUSES,
     is_completed_evidence,
     inspect_recent_analysis,
-    load_database_skip_keys,
 )
 from archer_processor.gui.status_model import (
     RunActivity,
@@ -85,6 +84,7 @@ from archer_processor.gui.widgets.run_status import RunStatusStrip
 from archer_processor.gui.widgets.status_matrix import StatusMatrix
 from archer_processor.gui.widgets.patient_details import PatientDetailsDialog
 from archer_processor.gui.widgets.file_drop import AnalysisFileDrop
+from archer_processor.gui.widgets.search_plan import SearchPlanDialog
 from archer_processor import __version__
 from archer_processor.services.run_journal import RunJournal
 
@@ -119,9 +119,18 @@ class ProcessingWorker(QObject):
             for warning in result.warnings:
                 self.status.emit(warning)
             self.status.emit("Writing review workbook")
-            ExcelReportWriter(
-                load_who_driver_genes(self.settings.who_driver_genes_path)
-            ).write(result, self.output_path, hide_excluded=self.hide_excluded)
+            writer = ExcelReportWriter(load_who_driver_genes(self.settings.who_driver_genes_path))
+            # Reserve only new analyses. Evidence updates still replace their own workbook.
+            try:
+                self.output_path.touch(exist_ok=False)
+            except FileExistsError:
+                raise ValueError("Filen finnes allerede. Velg TSV-filen på nytt for å få et ledig navn.")
+            try:
+                writer.write(result, self.output_path, hide_excluded=self.hide_excluded)
+            except Exception:
+                if self.output_path.is_file() and not self.output_path.stat().st_size:
+                    self.output_path.unlink(missing_ok=True)
+                raise
             self.finished.emit(result)
         except Exception as exc:
             self.failed.emit(str(exc))
@@ -636,6 +645,8 @@ class DatabaseWorker(QObject):
             mtbp_password=self.settings.mtbp_password,
             stop_requested=self._stop_requested,
             pause_wait=self._wait_if_paused,
+            search_preferences=self.settings.search_preferences,
+            capture_areas=self.settings.capture_areas,
             browser_background=self.settings.browser_background,
         )
 
@@ -1225,6 +1236,8 @@ class BrowserReviewWorker(QObject):
             mtbp_password=self.settings.mtbp_password,
             stop_requested=self._stop_requested,
             pause_wait=self._wait_if_paused,
+            search_preferences=self.settings.search_preferences,
+            capture_areas=self.settings.capture_areas,
             browser_background=self.settings.browser_background,
         )
 
@@ -1425,7 +1438,7 @@ class MainWindow(QMainWindow):
         self.page_title = QLabel("Importer analyse")
         self.page_title.setObjectName("PageTitle")
         self.page_subtitle = QLabel(
-            "Ny analyse eller fortsett fra en review-fil"
+            "Start med én TSV-fil eller fortsett en tidligere analyse"
         )
         self.page_subtitle.setObjectName("PageSubtitle")
         self.page_subtitle.setWordWrap(True)
@@ -1474,7 +1487,7 @@ class MainWindow(QMainWindow):
 
     def _switch_page(self, index: int) -> None:
         pages = [
-            ("IMPORT", "Importer analyse", "Ny analyse eller fortsett fra en review-fil"),
+            ("IMPORT", "Importer analyse", "Start med én TSV-fil eller fortsett en tidligere analyse"),
             ("EVIDENCE", "Kilder og søk", "Pasienter, kildetilgang og lagrede oppslag"),
             ("SETTINGS", "Innstillinger", "Referanselister, tilkoblinger og søkevalg"),
         ]
@@ -1543,42 +1556,35 @@ class MainWindow(QMainWindow):
         self.input_edit = QLineEdit()
         self.input_edit.setPlaceholderText("Velg den filtrerte variantfilen (.tsv)")
         self.input_edit.setAccessibleName("Variantfil TSV")
-        self.input_edit.textChanged.connect(self._update_process_state)
-        self.input_edit.textChanged.connect(self._sync_run_date_from_paths)
+        self.input_edit.textChanged.connect(self._choose_review_path)
         input_btn = QPushButton("Velg fil…")
         input_btn.clicked.connect(self._browse_input)
         self.input_browse_btn = input_btn
-        self.output_edit = QLineEdit()
-        self.output_edit.setPlaceholderText("Excel-fil for gjennomgang (.xlsx)")
-        self.output_edit.setAccessibleName("Excel-fil for gjennomgang")
-        self.output_edit.textChanged.connect(self._update_process_state)
-        self.output_edit.textChanged.connect(self._sync_run_date_from_paths)
-        output_btn = QPushButton("Velg mål…")
-        output_btn.clicked.connect(self._browse_output)
-        self.output_browse_btn = output_btn
+        self.output_label = QLabel()
+        self.output_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.output_label.setObjectName("HelperText")
+        self.output_label.setWordWrap(True)
+        self.output_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.output_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.run_date = QDateEdit()
         self.run_date.setCalendarPopup(True)
         self.run_date.setDisplayFormat("yyyy-MM-dd")
         self.run_date.setDate(QDate.currentDate())
-        for control in (self.input_edit, self.output_edit, self.run_date, input_btn, output_btn):
+        for control in (self.input_edit, self.output_label, self.run_date, input_btn):
             control.setMinimumHeight(44)
-        self.hide_excluded = QCheckBox("Skjul ekskluderte rader")
-        self.hide_excluded.setChecked(False)
         grid.addWidget(QLabel("Variantfil"), 0, 0)
         grid.addWidget(self.input_edit, 0, 1)
         grid.addWidget(input_btn, 0, 2)
-        grid.addWidget(QLabel("Excel-fil"), 1, 0)
-        grid.addWidget(self.output_edit, 1, 1)
-        grid.addWidget(output_btn, 1, 2)
+        grid.addWidget(QLabel("Lagres automatisk"), 1, 0)
+        grid.addWidget(self.output_label, 1, 1, 1, 2)
         grid.addWidget(QLabel("Sekvenseringsdato"), 2, 0)
         grid.addWidget(self.run_date, 2, 1)
-        grid.addWidget(self.hide_excluded, 2, 2)
         new_layout.addWidget(files)
 
         actions = QHBoxLayout()
         self.validate_btn = QPushButton("Valider TSV")
         self.validate_btn.clicked.connect(self._validate_input)
-        self.process_btn = QPushButton("Opprett review-fil")
+        self.process_btn = QPushButton("Opprett analyse")
         self.process_btn.setObjectName("PrimaryButton")
         self.process_btn.setEnabled(False)
         self.process_btn.clicked.connect(self._start_processing)
@@ -1646,7 +1652,7 @@ class MainWindow(QMainWindow):
         resume_layout = QVBoxLayout(resume)
         resume_layout.setSpacing(8)
         resume_help = QLabel(
-            "Gjenåpne en VPM review-fil med varianter, X-valg og tidligere oppslagsresultater."
+            "Gjenåpne en tidligere VPM-arbeidsbok med varianter og lagrede resultater."
         )
         resume_help.setObjectName("HelperText")
         resume_help.setWordWrap(True)
@@ -1711,13 +1717,11 @@ class MainWindow(QMainWindow):
 
     def _import_draft(self) -> tuple[Path | None, Path | None]:
         paths = []
-        for index, field in enumerate((self.input_edit, self.output_edit)):
+        for field in (self.input_edit, self.output_label):
             text = field.text().strip()
             path = Path(text) if text else None
             if path is not None:
                 try:
-                    if index == 1 and path.suffix.lower() != '.xlsx':
-                        path = path.with_suffix('.xlsx')
                     path = path.resolve()
                 except (OSError, ValueError):
                     # Invalid typed paths remain drafts and are validated on use.
@@ -1728,20 +1732,23 @@ class MainWindow(QMainWindow):
     def _refresh_import_step(self) -> None:
         if not hasattr(self, "continue_evidence_btn"):
             return
-        ready = self.result is not None and self._import_ready_draft == self._import_draft()
         new_mode = self.import_modes.currentIndex() == 0
+        ready = (
+            self.result is not None and self._import_ready_draft == self._import_draft()
+            and new_mode != bool(self.resume_edit.text())
+        )
         available = not self._operation_active
         self.validate_btn.setVisible(new_mode and not ready)
         self.process_btn.setVisible(new_mode and not ready)
         self.process_btn.setEnabled(
             new_mode and not ready and available
-            and Path(self.input_edit.text()).is_file() and bool(self.output_edit.text().strip())
+            and Path(self.input_edit.text()).is_file() and bool(self.output_label.text().strip())
         )
         self.open_workbook_btn.setVisible(ready)
         self.continue_evidence_btn.setVisible(ready)
         self.open_workbook_btn.setEnabled(ready and available)
         self.continue_evidence_btn.setEnabled(ready and available)
-        next_button = self.continue_evidence_btn if self._import_excel_opened else self.open_workbook_btn
+        next_button = self.continue_evidence_btn
         for button in (self.open_workbook_btn, self.continue_evidence_btn):
             button.setObjectName("PrimaryButton" if ready and button is next_button else "OutlineButton")
             button.style().unpolish(button)
@@ -1749,14 +1756,13 @@ class MainWindow(QMainWindow):
         self.resume_btn.setObjectName("PrimaryButton" if not ready and not new_mode else "OutlineButton")
         self.resume_btn.style().unpolish(self.resume_btn)
         self.resume_btn.style().polish(self.resume_btn)
-        if ready and self._import_excel_opened:
-            guidance = "Lagre filen i Excel. Last inn X-valgene på «Kilder og søk» før du søker."
-        elif ready:
-            guidance = "Åpne review-filen i Excel og marker X ved oppslag som skal hoppes over."
+        if ready:
+            guidance = ("Lukk Excel før søket slik at VPM kan lagre resultatene."
+                        if self._import_excel_opened else "Analysen er klar. Fortsett til kilder og søk.")
         elif new_mode:
-            guidance = "Opprett review-filen, gjennomgå den i Excel og marker X for oppslag som skal hoppes over."
+            guidance = "Velg én TSV-fil. VPM lager Excel-filen i rapportmappen under Innstillinger."
         else:
-            guidance = "Velg en tidligere review-fil for å fortsette med lagrede X-valg og oppslagsresultater."
+            guidance = "Velg en tidligere VPM-arbeidsbok for å fortsette uferdige oppslag."
         self.import_guidance.setText(guidance)
 
     def _database_tab(self) -> QWidget:
@@ -1773,7 +1779,7 @@ class MainWindow(QMainWindow):
         layout.setSpacing(4)
 
         file_row = QHBoxLayout()
-        self.current_workbook_label = QLabel('Ingen review-fil lastet')
+        self.current_workbook_label = QLabel('Ingen analyse åpnet')
         self.current_workbook_label.setObjectName('FieldLabel')
         self.current_workbook_label.setTextFormat(Qt.TextFormat.PlainText)
         self.current_workbook_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -1790,7 +1796,7 @@ class MainWindow(QMainWindow):
         self.session_check_summary = QLabel('Innlogging er ikke sjekket i denne økten.')
         self.session_check_summary.setObjectName('HelperText')
         self.session_check_summary.setWordWrap(True)
-        self.session_check_summary.hide()
+        self.session_check_summary.setTextFormat(Qt.TextFormat.PlainText)
 
         sources = QHBoxLayout()
         sources.setSpacing(8)
@@ -1847,13 +1853,10 @@ class MainWindow(QMainWindow):
             tile_layout.addLayout(access_row)
             sources.addWidget(tile, 1)
         layout.addLayout(sources)
+        layout.addWidget(self.session_check_summary)
 
         scope = QHBoxLayout()
-        self.load_selection_btn = QPushButton('Hent X-valg fra Excel')
-        self.load_selection_btn.setEnabled(False)
-        self.load_selection_btn.setToolTip('Lagre og lukk review-filen i Excel først. Velg filen for å hente X-markeringene.')
-        self.load_selection_btn.clicked.connect(self._load_database_selection)
-        self.selection_status = QLabel('X-valg er ikke hentet i denne økten.')
+        self.selection_status = QLabel()
         self.selection_status.setObjectName('HelperText')
         self.selection_status.setWordWrap(True)
         self.selection_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -1861,12 +1864,15 @@ class MainWindow(QMainWindow):
         self.included_only_check.setChecked(self.settings.search_included_only)
         self.included_only_check.setToolTip('Ekskluderte og flaggede varianter sendes ikke når dette er valgt.')
         self.included_only_check.stateChanged.connect(self._update_evidence_summary)
-        scope.addWidget(self.load_selection_btn)
+        self.search_plan_btn = QPushButton("Søk og skjermbilder…")
+        self.search_plan_btn.setToolTip("Se søkestrenger, kontroller forsøk og tilpass oppslag.")
+        self.search_plan_btn.clicked.connect(self._show_search_plan)
+        scope.addWidget(self.search_plan_btn)
         scope.addWidget(self.selection_status, 1)
         scope.addWidget(self.included_only_check)
         layout.addLayout(scope)
 
-        self.evidence_summary = QLabel('Opprett eller åpne en review-fil for å søke.')
+        self.evidence_summary = QLabel('Opprett eller åpne en analyse for å søke.')
         self.evidence_summary.setObjectName('HelperText')
         self.evidence_summary.setWordWrap(True)
         self.evidence_summary.hide()
@@ -1896,7 +1902,7 @@ class MainWindow(QMainWindow):
         self.status_matrix.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.status_matrix.patient_selection_changed.connect(self._update_priority_controls)
         self.status_matrix.patient_focused.connect(self._update_patient_focus)
-        self.status_matrix.cell_activated.connect(lambda patient, column: self._show_patient_details(patient))
+        self.status_matrix.cell_activated.connect(lambda patient, column: self._show_patient_details(patient, column))
         layout.addWidget(self.status_matrix, 1)
 
         exports = QFrame()
@@ -1950,8 +1956,6 @@ class MainWindow(QMainWindow):
         advanced.addWidget(self.browser_database_combo, 1, 0)
         advanced.addWidget(self.browser_signin_btn, 1, 1)
         advanced.addWidget(self.browser_review_btn, 1, 2)
-        advanced.addWidget(self.session_check_summary, 2, 0, 1, 3)
-        self.session_check_summary.show()
         advanced.addWidget(self.retry_report_saves_button, 3, 0, 1, 3)
         self.advanced_evidence_content.hide()
         layout.addWidget(self.advanced_evidence_content)
@@ -1979,6 +1983,7 @@ class MainWindow(QMainWindow):
     def _update_source_access_controls(self) -> None:
         available = not self._browser_recovery_blocked()
         for button in (
+            self.search_plan_btn,
             *getattr(self, 'source_access_buttons', {}).values(),
             *getattr(self, 'source_login_buttons', {}).values(),
             self.browser_signin_btn,
@@ -1986,21 +1991,43 @@ class MainWindow(QMainWindow):
         ):
             button.setEnabled(available)
 
+    def _show_search_plan(self, checked=False, *, database=None, patient=None) -> None:
+        if self._browser_recovery_blocked():
+            return
+        focused = patient or self.status_matrix.focused_patient()
+        variants = sorted(self.result.variants, key=lambda v: v.patient_id != focused) if self.result else []
+        eligible = {BrowserReviewService.variant_key(v) for v in self._variants_for_search()}
+        dialog = SearchPlanDialog(
+            self.settings, variants, self.evidence, self,
+            excluded={BrowserReviewService.variant_key(v) for v in variants} - eligible,
+            selected=self._selected_queue_sources(),
+        )
+        if database in self.databases:
+            dialog.database.setCurrentText(database)
+        if dialog.exec():
+            self.settings = dialog.settings
+            self.status_bar.showMessage("Søkevalg og bildeutsnitt lagret", 4000)
+        dialog.deleteLater()
+
     def _update_patient_focus(self, patient_id: str) -> None:
         self.patient_details_btn.setEnabled(bool(patient_id))
 
-    def _show_patient_details(self, patient_id: str | bool | None = None) -> None:
+    def _show_patient_details(self, patient_id: str | bool | None = None, database=None) -> None:
         patient = patient_id if isinstance(patient_id, str) else self.status_matrix.focused_patient()
         row = self.status_matrix.patient_details(patient)
         if row is None:
             return
         dialog = PatientDetailsDialog(row, self)
+        dialog.source = database
+        if database in self.databases:
+            dialog.plan_button.setText(f"Vis søk og skjermbilder for {database}…")
 
         def refresh(*_args) -> None:
             sources = [db for db, check in self.db_checks.items() if check.isChecked()]
             retry_enabled = not self._operation_active and bool(_retryable_source_pairs(
                 self._variants_for_search(patient_ids={patient}), self.evidence, sources,
             ))
+            dialog.plan_button.setEnabled(not self._operation_active)
             dialog.set_patient(self.status_matrix.patient_details(patient), retry_enabled=retry_enabled)
 
         dialog.retry_requested.connect(lambda selected: self._start_database_search(
@@ -2013,6 +2040,8 @@ class MainWindow(QMainWindow):
         finally:
             self.status_matrix.patient_details_changed.disconnect(refresh)
             dialog.deleteLater()
+        if dialog.open_plan:
+            self._show_search_plan(database=database, patient=patient)
 
 
     def _settings_tab_v2(self) -> QWidget:
@@ -2336,15 +2365,14 @@ class MainWindow(QMainWindow):
         elif path.suffix.casefold() in {".tsv", ".txt"}:
             self._set_import_mode(0)
             self.input_edit.setText(str(path))
-            output = Path(self.settings.default_output_dir) / f"{path.stem}_VPM_review.xlsx"
-            self.output_edit.setText(str(output))
+            self._choose_review_path()
             self._refresh_import_step()
             self._switch_page(0)
 
     def _sync_run_date_from_paths(self) -> None:
         run_date = (
             sequencing_date_from_path(Path(self.input_edit.text()))
-            or sequencing_date_from_path(Path(self.output_edit.text()))
+            or sequencing_date_from_path(Path(self.output_label.text()))
         )
         if run_date:
             self.run_date.setDate(QDate.fromString(run_date, "yyyy-MM-dd"))
@@ -2354,10 +2382,28 @@ class MainWindow(QMainWindow):
             self.run_date.setToolTip("Ingen datert VPM-mappe funnet; velg dato manuelt")
         self.run_date.setEnabled(run_date is None)
 
-    def _browse_output(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Save Workbook", "", "Excel workbook (*.xlsx)")
-        if path:
-            self.output_edit.setText(path if path.lower().endswith(".xlsx") else f"{path}.xlsx")
+    def _choose_review_path(self) -> None:
+        source = Path(self.input_edit.text())
+        if self.result and self._import_ready_draft == self._import_draft() and self.output_label.text():
+            self._refresh_import_step()
+            return
+        output = ""
+        if source.suffix.casefold() in {".tsv", ".txt"}:
+            folder = Path(self.settings.default_output_dir).expanduser()
+            stem = f"{source.stem}_VPM_review"
+            candidate = folder / f"{stem}.xlsx"
+            number = 1
+            while candidate.exists() or candidate.with_name(f"{candidate.stem}_browser_evidence").exists():
+                number += 1
+                candidate = folder / f"{stem}_{number}.xlsx"
+            output = str(candidate)
+        previous = self.output_label.text()
+        self.output_label.setText(output)
+        self.output_label.setToolTip(output)
+        if (self.sender() is self.input_edit or not previous
+                or sequencing_date_from_path(Path(previous)) != sequencing_date_from_path(Path(output))):
+            self._sync_run_date_from_paths()
+        self._refresh_import_step()
 
     def _open_review_workbook(self) -> None:
         if self._operation_active:
@@ -2509,9 +2555,6 @@ class MainWindow(QMainWindow):
         for message in warnings + errors:
             self._log(message)
         if ok:
-            if not self.output_edit.text().strip():
-                output = Path(self.settings.default_output_dir) / f"{path.stem}_archer_review.xlsx"
-                self.output_edit.setText(str(output))
             self._update_process_state()
             QMessageBox.information(self, "Validation", "TSV validation passed.")
         else:
@@ -2521,15 +2564,12 @@ class MainWindow(QMainWindow):
         if self._operation_active or self._import_ready_draft == self._import_draft():
             return
         input_path = Path(self.input_edit.text())
-        output_path = Path(self.output_edit.text())
-        if not input_path.is_file() or not self.output_edit.text().strip():
-            QMessageBox.warning(self, "Missing files", "Select an input TSV and output workbook.")
+        if not input_path.is_file() or input_path.suffix.casefold() not in {".tsv", ".txt"}:
+            QMessageBox.warning(self, "Variantfil mangler", "Velg en TSV-fil.")
             return
-        if output_path.suffix.lower() != ".xlsx":
-            output_path = output_path.with_suffix(".xlsx")
-            self.output_edit.setText(str(output_path))
         if not self._save_settings(silent=True):
             return
+        output_path = Path(self.output_label.text())
         self._start_run_journal(output_path.parent, "processing")
         self._set_busy("Processing")
         worker = ProcessingWorker(
@@ -2537,7 +2577,7 @@ class MainWindow(QMainWindow):
             output_path,
             self.run_date.date().toString("yyyy-MM-dd"),
             self.settings,
-            self.hide_excluded.isChecked(),
+            False,
         )
         thread = QThread(self)
         worker.moveToThread(thread)
@@ -2567,8 +2607,7 @@ class MainWindow(QMainWindow):
         self.report_outcomes = {}
         self._pending_report_after_workbook = []
         self.resume_edit.clear()
-        self.resume_status.setText("Ny review-fil er opprettet fra TSV.")
-        self.selection_status.setText("Ingen X-valg lastet inn")
+        self.resume_status.setText("Ny arbeidsbok er opprettet fra TSV.")
         self._log(f"Complete: {result.total_count} variants, {len(result.included)} included, {len(result.excluded)} excluded")
         self._refresh_metrics()
         self.open_workbook_btn.setEnabled(True)
@@ -2577,11 +2616,10 @@ class MainWindow(QMainWindow):
         self.browser_review_btn.setEnabled(True)
         self.rewrite_btn.setEnabled(True)
         self.patient_excel_btn.setEnabled(True)
-        self.load_selection_btn.setEnabled(True)
         if result.output_path is not None:
             self._remember_recent_workbook(result.output_path)
         self._set_ready()
-        QMessageBox.information(self, "Complete", f"Workbook saved:\n{result.output_path}")
+        self.status_bar.showMessage("Arbeidsboken er lagret. Fortsett til kilder og søk.", 6000)
 
     def _start_prioritized_search(self) -> None:
         patient_ids = self._explicitly_selected_patient_ids()
@@ -2957,12 +2995,14 @@ class MainWindow(QMainWindow):
         self._session_controls_changed()
 
     def _session_check_finished(self, results) -> None:
-        ready = sum(item.status in {"authenticated", "public"} for item in results)
         scope = getattr(self, "_session_check_scope", tuple(self.databases))
+        confirmed = {item.database for item in results if item.status in {"authenticated", "public"}}
+        missing = [db for db in scope if db not in confirmed]
+        ready = len(scope) - len(missing)
         detail = (
             "Tilgangen er bekreftet."
-            if ready == len(scope)
-            else "Se status ved kilden. Kontroller lagrede opplysninger eller bruk Logg inn ved behov."
+            if not missing
+            else f"Ikke bekreftet hos {', '.join(missing)}. Sjekk tilgang eller velg Logg inn."
         )
         source = f"{scope[0]} · " if len(scope) == 1 else ""
         self.session_check_summary.setText(f"Sjekket {datetime.now():%H:%M} · {source}{ready}/{len(scope)} klare. {detail}")
@@ -3130,40 +3170,6 @@ class MainWindow(QMainWindow):
         self.search_btn.setText('Søker…')
         self._log(f"Nothing to resume; selected sources already complete: {source_text}")
 
-    def _load_database_selection(self) -> None:
-        if self._operation_active or not self.result:
-            return
-        initial = str(self.result.output_path or self.settings.default_output_dir)
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Hent X-valg fra review-filen",
-            initial,
-            "Excel workbook (*.xlsx)",
-        )
-        if not path:
-            return
-        try:
-            loaded = load_database_skip_keys(Path(path))
-        except Exception as exc:
-            QMessageBox.critical(self, "Kunne ikke hente X-valg", str(exc))
-            return
-        available = {
-            BrowserReviewService.variant_key(variant)
-            for variant in self.result.variants
-        }
-        self.database_skip_keys = loaded & available
-        unmatched = len(loaded - available)
-        self.included_only_check.setChecked(False)
-        searched = len(self.result.variants) - len(self.database_skip_keys)
-        message = (
-            f"{len(self.database_skip_keys)} X-valg · {searched} varianter til søk"
-        )
-        if unmatched:
-            message += f" · {unmatched} markeringer tilhører ikke denne analysen"
-        self.selection_status.setText(f"Hentet {datetime.now():%H:%M} · {message}")
-        self._update_evidence_summary()
-        self._log(f"Database selection loaded: {message}")
-
     def _browse_processed_workbook(self) -> None:
         start_dir = (
             self.result.output_path.parent
@@ -3222,21 +3228,15 @@ class MainWindow(QMainWindow):
         self.import_guidance.setText("Analysen er gjenopprettet. Fortsett uferdige oppslag på Evidence-siden.")
         self.workbook_write_pending = False
         self._workbook_lock_warning_shown = False
-        self.output_edit.setText(str(workbook_path))
+        self.input_edit.clear()
+        self.output_label.clear()
         self.resume_edit.setText(str(workbook_path))
         self._import_ready_draft = self._import_draft()
-        self._import_excel_opened = True
+        self._import_excel_opened = False
         self._set_import_mode(1)
-        self.included_only_check.setChecked(False)
         evidence_count = sum(len(items) for items in self.evidence.values())
-        searched = self.result.total_count - len(self.database_skip_keys)
-        self.selection_status.setText(
-            f"{len(self.database_skip_keys)} X-valg lastet inn · {searched} varianter til søk"
-        )
         self.resume_status.setText(
-            f"Gjenåpnet {self.result.total_count} varianter, "
-            f"{len(self.database_skip_keys)} X-valg og "
-            f"{evidence_count} oppslagsresultater."
+            f"Gjenåpnet {self.result.total_count} varianter og {evidence_count} oppslagsresultater."
         )
         self.search_btn.setText(
             "Resume Incomplete Search" if self.evidence else "Run Evidence Search"
@@ -3244,7 +3244,6 @@ class MainWindow(QMainWindow):
         self._refresh_metrics()
         self.open_workbook_btn.setEnabled(True)
         self._refresh_operations_cockpit()
-        self.load_selection_btn.setEnabled(True)
         self._remember_recent_workbook(workbook_path)
         self._set_ready()
         self.status_badge.setText("Workbook loaded")
@@ -3513,7 +3512,11 @@ class MainWindow(QMainWindow):
         self.retry_selected_btn.setText(f'Prøv feilede på nytt ({len(retry_pairs)})' if retry_pairs else 'Prøv feilede på nytt')
         self.remaining_search_btn.setEnabled(available and bool(sources) and bool(self._pending_variants_for_search(sources)))
         self.search_btn.setEnabled(available and bool(pending))
-        self.search_btn.setText(f'Søk {count} valgte pasienter' if count else f'Søk {len(pending)} ventende varianter')
+        if count:
+            self.search_btn.setText("Søk 1 valgt pasient" if count == 1 else f"Søk {count} valgte pasienter")
+        else:
+            self.search_btn.setText("Søk 1 ventende variant" if len(pending) == 1
+                                    else f"Søk {len(pending)} ventende varianter")
         self.search_btn.setToolTip('Fullførte oppslag beholdes. ' + ('Valgte pasienter prioriteres, og vedlegg lages etter lagring.' if count else 'Søker bare uferdige oppslag for alle pasienter.'))
         if self.result:
             self.patient_excel_btn.setText(f'Vedlegg for {count} valgt' if count == 1 else f'Vedlegg for {count} valgte' if count else f'Vedlegg for alle {total}')
@@ -3610,7 +3613,7 @@ class MainWindow(QMainWindow):
             self.result,
             self.result.output_path,
             self.evidence,
-            self.hide_excluded.isChecked(),
+            False,
             self.database_skip_keys,
         )
 
@@ -3640,7 +3643,7 @@ class MainWindow(QMainWindow):
         worker = WorkbookWriteWorker(
             self.result,
             self.evidence,
-            hide_excluded=self.hide_excluded.isChecked(),
+            hide_excluded=False,
             database_skip_keys=self.database_skip_keys,
             who_driver_genes_path=self.settings.who_driver_genes_path,
         )
@@ -3843,6 +3846,7 @@ class MainWindow(QMainWindow):
         previous_root = self.settings.browser_profile_root
         self.settings = candidate
         self._browser_profile_saved(previous_root)
+        self._choose_review_path()
         self._update_reference_selection_status()
         if not silent:
             self._log('Innstillinger lagret')
@@ -3939,12 +3943,18 @@ class MainWindow(QMainWindow):
         variants = len(self._variants_for_search()) if self.result else 0
         pending = len(self._pending_variants_for_search(selected)) if self.result and selected else variants
         if self.result:
-            self.evidence_summary.setText(f'{len(selected)} kilder · {pending} av {variants} varianter har uferdige oppslag')
+            sources = "1 kilde" if len(selected) == 1 else f"{len(selected)} kilder"
+            units = "variant" if variants == 1 else "varianter"
+            self.evidence_summary.setText(f"{sources} · {pending} av {variants} {units} har uferdige oppslag")
         else:
-            self.evidence_summary.setText('Opprett eller åpne en review-fil for å søke.')
+            self.evidence_summary.setText('Opprett eller åpne en analyse for å søke.')
+        self.selection_status.setText(
+            self.evidence_summary.text()
+            + (f" · {len(self.database_skip_keys)} tidligere utelatt" if self.database_skip_keys else "")
+        )
         if hasattr(self, 'current_workbook_label'):
             path = self.result.output_path if self.result else None
-            self.current_workbook_label.setText(Path(path).name if path else 'Ingen review-fil lastet')
+            self.current_workbook_label.setText(Path(path).name if path else 'Ingen analyse åpnet')
             self.current_workbook_label.setToolTip(str(path) if path else '')
         self._refresh_operations_cockpit()
 
@@ -4149,17 +4159,16 @@ class MainWindow(QMainWindow):
 
     def _set_analysis_controls_enabled(self, enabled: bool) -> None:
         for control in (
-            self.input_edit, self.output_edit, self.input_browse_btn, self.output_browse_btn,
-            self.hide_excluded, self.file_drop, self.validate_btn, self.restore_recent_button,
+            self.input_edit, self.input_browse_btn, self.file_drop, self.validate_btn, self.restore_recent_button,
+            self.search_plan_btn,
             self.dismiss_recent_button, self.included_only_check, self.browser_database_combo,
             self.new_analysis_btn, self.resume_analysis_btn,
             *self.db_checks.values(),
         ):
             control.setEnabled(enabled)
-        self.load_selection_btn.setEnabled(enabled and self.result is not None)
         self.run_date.setEnabled(enabled and not (
             sequencing_date_from_path(Path(self.input_edit.text()))
-            or sequencing_date_from_path(Path(self.output_edit.text()))
+            or sequencing_date_from_path(Path(self.output_label.text()))
         ))
         self.tabs.widget(2).setEnabled(enabled)
         self._refresh_import_step()
