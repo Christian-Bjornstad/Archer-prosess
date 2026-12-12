@@ -33,7 +33,7 @@ wheel-filen for versjonen du skal bruke:
 
 ```powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .\archer_prosess-0.2.0.dev1-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install .\archer_prosess-0.2.0.dev2-py3-none-any.whl
 .\.venv\Scripts\vpm-tolkning.exe
 ```
 
@@ -52,7 +52,11 @@ Windows-installer følger ikke med. Ved installasjon fra kildekode, se
    utelatelser. Automatiske filtre og valget **Bare inkluderte** gjelder fortsatt.
 3. Bruk **Søk og skjermbilder** for å se mulige søk og siste lagrede forsøk
    for en variant. Velg første søk per kilde for DUP eller øvrige varianter.
-   For ClinVar og OncoKB kan du også velge ett til fem utsnitt på en fast eksempelside i Edge.
+   For ClinVar, OncoKB, Franklin og COSMIC kan du velge ett til fem utsnitt
+   på en fast eksempelside i Edge. Du kan eksportere og importere oppsettet.
+   Kolonnen **Til søk** viser antallet etter filtrering. Grønt betyr alle treff
+   og fullført, gult betyr delvis eller mangelfullt, rødt betyr null treff.
+   Les også status ved tekniske feil.
    [Slik fungerer søk og bildeutsnitt](docs/sokevalg.md).
 4. Velg kilder og kontroller innloggingen. Start søket. Med avkryssede pasienter
    behandles disse først og vedlegg lages etter lagring. Uten avkryssing

@@ -47,7 +47,7 @@ class PatientDetailsDialog(QDialog):
             self.plan_button.setEnabled(False)
             self.retry_button.setEnabled(False)
             return
-        self.heading.setText(f"{self.patient_id} · {row.variant_count} varianter")
+        self.heading.setText(f"{self.patient_id} · {row.variant_count} til søk")
         lines = [
             f"{database}: {display_status_label(cell.label)}"
             + (f"\n{cell.detail}" if cell.detail else "")

@@ -150,7 +150,7 @@ def test_mixed_patient_status_explains_found_and_missing_counts():
         skipped_keys=set(), report_outcomes={},
     )
     cell = rows[0].cells["ClinVar"]
-    assert cell.label == "Treff 1\nIngen treff 1"
+    assert cell.label == "Treff 1/2"
     assert "Complete: 1" in cell.detail
     assert "no exact result" in cell.detail
 
@@ -165,3 +165,35 @@ def test_mtbp_lookup_result_survives_pending_capture_and_locked_excel(status, lo
         report_outcomes={'SYNTHETIC01': 'locked'}, active={('SYNTHETIC01', 'MTBP')})
     assert ('Treff' if lookup_status == 'found' else 'Ingen treff') in rows[0].cells['MTBP'].label
     assert rows[0].cells['Report'].state is CellState.SAVE_PENDING
+
+
+@pytest.mark.parametrize("hits,colour", [(3,"green"), (2,"yellow"), (1,"yellow"), (0,"red")])
+def test_coverage_uses_only_requested_variants(hits, colour):
+    variants = [VariantRecord(Path("demo.tsv"), i, "DEMO", "GENE", str(i)) for i in range(4)]
+    evidence = {f"DEMO|{i}": [DatabaseEvidence("Franklin", "found" if i < hits or i == 3 else "not_found")]
+                for i in range(4)}
+    row = build_patient_status_rows(variants, databases=["Franklin"], evidence=evidence,
+        skipped_keys={"DEMO|3"}, report_outcomes={})[0]
+    cell = row.cells["Franklin"]
+    assert row.variant_count == 3
+    assert cell.coverage == colour
+    assert f"{hits}/3" in cell.label
+    assert "1 utelatt" in cell.detail
+
+
+@pytest.mark.parametrize("status", ["partial_capture", "manual_review", "invalid_query", "layout_changed"])
+def test_incomplete_is_not_a_complete_match(status):
+    v = VariantRecord(Path("demo.tsv"), 1, "DEMO", "GENE", "test")
+    row = build_patient_status_rows([v], databases=["ClinVar"],
+        evidence={"DEMO|test": [DatabaseEvidence("ClinVar", status)]},
+        skipped_keys=set(), report_outcomes={})[0]
+    assert row.cells["ClinVar"].coverage != "green"
+
+
+def test_confirmed_match_with_changed_capture_is_yellow_and_actionable():
+    v = VariantRecord(Path("demo.tsv"), 1, "DEMO", "GENE", "test")
+    evidence = DatabaseEvidence("ClinVar", "partial_capture",
+        raw={"lookup_status":"found", "layout_warning":"missing"})
+    cell = build_patient_status_rows([v], databases=["ClinVar"],
+        evidence={"DEMO|test": [evidence]}, skipped_keys=set(), report_outcomes={})[0].cells["ClinVar"]
+    assert cell.coverage == "yellow" and "Sjekk nettsiden" in cell.label and "1/1" in cell.label

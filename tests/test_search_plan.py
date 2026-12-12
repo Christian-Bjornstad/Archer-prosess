@@ -260,3 +260,40 @@ def test_reopen_existing_area_and_add_another_from_same_preview(qt_app):
     assert not picker.apply_button.isEnabled()
     assert "mangler" in picker.info.text()
     picker.close()
+
+
+def test_comparison_distinguishes_reported_identity_and_input(qt_app):
+    from archer_processor.gui.widgets.search_plan import SearchPlanDialog
+    from archer_processor.services.browser_review import parse_franklin_page
+    v = example()
+    result = parse_franklin_page("GENE c.10A>T", v,
+        "https://franklin.genoox.com/clinical-db/variant/snpTumor/chr17-1001-A-C")
+    window = SearchPlanDialog(AppSettings(), [v], {BrowserReviewService.variant_key(v): [result]})
+    window.database.setCurrentText("Franklin")
+    assert "1000" in window.requested.text()
+    assert "1001" in window.observed.text() and "Avvik" in window.observed.text()
+    window.database.setCurrentText("ClinVar")
+    assert "1001" not in window.observed.text()
+    window.reject()
+
+
+def test_profile_import_stays_local_until_save_and_signatures_follow_slot(qt_app, tmp_path, monkeypatch):
+    from archer_processor.gui.widgets import search_plan as ui
+    v = example()
+    settings = AppSettings(capture_areas={"COSMIC":["#first"], "COSMIC:2":["#second"]},
+                           capture_signatures={"COSMIC":"0"*64,"COSMIC:2":"1"*64})
+    window = ui.SearchPlanDialog(settings, [v], {})
+    window.database.setCurrentText("COSMIC")
+    window.remove_slot()
+    assert window.signatures == {"COSMIC":"1"*64}
+    path = tmp_path / "rules.json"
+    monkeypatch.setattr(ui.QFileDialog, "getSaveFileName", lambda *args: (str(path), ""))
+    window.export_profile()
+    assert v.sample not in path.read_text() and v.hgvsc not in path.read_text()
+    window.reset_source()
+    monkeypatch.setattr(ui.QFileDialog, "getOpenFileName", lambda *args: (str(path), ""))
+    monkeypatch.setattr(ui.QMessageBox, "question", lambda *args: ui.QMessageBox.StandardButton.Yes)
+    window.import_profile()
+    assert window.signatures == {"COSMIC":"1"*64}
+    assert settings.capture_areas["COSMIC"] == ["#first"]
+    window.reject()

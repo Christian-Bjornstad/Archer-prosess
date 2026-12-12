@@ -18,10 +18,23 @@ ny kjøring av et uferdig oppslag kan erstatte siste forsøk.
 
 ## Les resultatet i tabellen
 
-Tabellen viser hvor mange varianter som ga treff og hvor mange som ikke ga
-treff per pasient og kilde. **Søker**, **Prøv igjen** og **Manuell vurdering**
-kan stå sammen med registrerte treff. MTBP kan for eksempel ha funnet en
-variant selv om bildet mangler. Sjekk status før du bruker vedlegget.
+Kolonnen **Til søk** viser antallet varianter etter samme filtrering som i
+søket. Bare inkluderte, automatiske utelatelser og tidligere X-valg påvirker
+utvalget. Har pasienten fem rader hvorav to er artefakter, teller tre.
+
+| Eksempel etter kjøring | Tolkning |
+| --- | --- |
+| Grønn 3/3 | Alle tre har treff og ferdig oppslag. |
+| Gul 2/3 eller 1/3 | Noen av variantene har treff. Åpne detaljene for å finne de andre. |
+| Gul 3/3 med varsel | Treff registrert, men eksempelvis et bilde mangler. |
+| Rød 0/3 | Ingen bekreftede treff. Se etter feil, behov for manuell kontroll eller eksplisitt ingen treff. |
+| Venter, søker, ikke valgt eller hoppet over | Disse statusene er ikke et ferdig søkeresultat. |
+
+Farge beskriver oppslaget, aldri klinisk betydning. Vedlegg har egen status.
+Under **Søk og skjermbilder** står variantgrunnlaget ved siden av det som
+kunne leses fra kilden. Grunnlaget kan være en koordinat, endring, rapporttekst,
+en adresse eller ID-er som står på siden. Eldre data kan mangle felt. Kontroller
+selve kildeposten ved avvik. Ingen lagrede bilder vises i dette vinduet.
 
 Åpne en kildecelle i tabellen og velg **Vis søk og skjermbilder** for å
 sammenligne planen og siste registrerte oppslag. Den aktuelle kilden er valgt
@@ -55,8 +68,10 @@ Oppslag i appen går via Edge uten nye database-API-er.
 
 ## Justere utsnitt
 
-1. Velg ClinVar eller OncoKB. Trykk **Velg utsnitt i Edge**. VPM åpner
-   et fast eksempel, henholdsvis ClinVar-post 12374 eller OncoKB BRAF V600E.
+1. Sjekk tilgang, velg ClinVar, OncoKB, Franklin eller COSMIC og trykk
+   **Velg utsnitt i Edge**. VPM bruker et fast eksempel per kilde
+   (ClinVar 12374, OncoKB BRAF V600E, Franklin chr17-7578406-C-T eller
+   COSMIC COSM476). Kildens vanlige innlogging og eventuelle kvoter gjelder.
    Om nødvendig fullfører du nettleserkontrollen selv. En kontrollside kan ikke
    brukes som eksempel. Forhåndsvisningen viser opptil de første 8000 pikslene
    av dokumentet i høyden.
@@ -80,11 +95,34 @@ Oppslag i appen går via Edge uten nye database-API-er.
    Trykk **Lagre valg**. Valgene gjelder brukerens fremtidige oppslag,
    også i andre analyser. Fullførte resultater blir stående.
 
-Franklin har flere faner, COSMIC har et eget prøvefilter og MTBP må skille
-variantrader i en felles rapport. Disse beholder automatiske bilder.
-Endringer i innlogging, skjema og identitetskontroll krever fortsatt teknisk
-oppfølging. Ikke kopier hele config.json mellom brukere. Den kan inneholde
-kontoopplysninger og private filbaner.
+**Franklin** bruker klassifiseringssiden. Egne utsnitt erstatter også de
+automatiske bildene fra andre faner, inkludert Assessment Tools. Velg
+standardoppsettet hvis dere trenger hele serien. **COSMIC** beholder
+lymphoid-filteret før opptak. Egne utsnitt erstatter alle tre standardbildene.
+**MTBP** bruker fortsatt automatisk utsnitt av riktig rad i en felles rapport.
+
+## Endret nettside
+
+Ved opptak sjekkes valgte bokser før og etter skjermbildet. Nye oppsett
+sammenligner også blant annet elementtype, rolle og innholdstyper med
+eksempelet. Ren flytting mellom oppslag er tillatt. Ved **Sjekk nettsiden**
+åpner du detaljene, velger utsnittet på nytt og prøver uferdige oppslag igjen.
+Dette er en kontroll ved bruk. Den oppdager ikke alle endringer i innhold,
+innlogging, skjemaer eller knapper. Slike endringer kan kreve teknisk hjelp.
+Åpne og bekreft gamle utsnitt på nytt for å lagre strukturkontrollen.
+
+## Dele et kontrollert oppsett
+
+1. Prøv oppsettet med syntetiske data. Velg **Eksporter oppsett** for å
+   lagre de viste valgene som JSON. Filen inneholder søkemetoder, kjennetegn
+   for valgte bokser og kontrollverdier for strukturen. Den inkluderer ikke
+   TSV-rader, resultater, bilder, kontoopplysninger eller filbaner.
+2. Del filen på godkjent område. Ikke del config.json eller Edge-profilen.
+   VPM kontrollerer filformatet, men bekrefter ikke avsender eller godkjenning.
+3. Mottakeren kan eksportere sitt gamle oppsett først. **Importer oppsett**
+   viser hva som vil erstatte valgene for alle kildene. Kontroller avsender,
+   kilder og bilder. **Lagre valg** aktiverer oppsettet lokalt. Lukk uten
+   lagring for å forkaste endringen. Senere endringer synkroniseres ikke.
 
 ## Lokal utprøving på Windows
 

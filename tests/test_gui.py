@@ -412,7 +412,7 @@ def test_matrix_tracks_source_completion_failure_and_search_scope(qt_app, tmp_pa
     assert window.status_matrix.item(0, clinvar_column).text() == "Søker"
     window._search_evidence_updated({key: [DatabaseEvidence("ClinVar", "found", "ok")]})
     window._source_state_changed(variant.patient_id, "ClinVar", False)
-    assert window.status_matrix.item(0, clinvar_column).text() == "Treff 1"
+    assert window.status_matrix.item(0, clinvar_column).text() == "Treff 1/1"
 
     monkeypatch.setattr(window, "_auto_rewrite_workbook", lambda: None)
     monkeypatch.setattr("archer_processor.gui.app.QMessageBox.critical", lambda *args: None)
@@ -421,7 +421,7 @@ def test_matrix_tracks_source_completion_failure_and_search_scope(qt_app, tmp_pa
     window.status_matrix.set_selected_patients([window.status_matrix.item(0, 0).text()])
     window._worker_failed("Microsoft Edge timed out during Runtime.evaluate")
 
-    assert window.status_matrix.item(0, franklin_column).text() == "Prøv igjen"
+    assert window.status_matrix.item(0, franklin_column).text() == "Prøv igjen\nTreff 0/1"
     assert window.status_matrix.item(1, franklin_column).text() == "Venter"
     assert future_key not in window.evidence
     assert window.retry_selected_btn.isEnabled()
@@ -449,7 +449,7 @@ def test_mtbp_result_stays_visible_when_workbook_write_is_denied(qt_app, tmp_pat
     monkeypatch.setattr('archer_processor.gui.app.QMessageBox.warning', lambda *a: None)
     assert window._try_write_evidence_workbook(show_errors=False) is False
     column = 2 + window.databases.index('MTBP')
-    assert 'Søker\nTreff 1' == window.status_matrix.item(0, column).text()
+    assert 'Søker\nTreff 1/1' == window.status_matrix.item(0, column).text()
     window._source_state_changed(variant.patient_id, 'MTBP', False)
     assert window.workbook_write_pending
     assert window.evidence[key][0].raw['lookup_status'] == 'found'
@@ -461,7 +461,7 @@ def test_mtbp_result_stays_visible_when_workbook_write_is_denied(qt_app, tmp_pat
     worker.failed.connect(window._background_workbook_failed)
     worker.run()
     window._background_workbook_thread_finished()
-    assert 'Prøv igjen\nTreff 1' == window.status_matrix.item(0, column).text()
+    assert 'Prøv igjen\nTreff 1/1' == window.status_matrix.item(0, column).text()
     assert window.workbook_write_pending
     window.close()
 

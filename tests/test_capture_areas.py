@@ -194,3 +194,36 @@ def test_disallow_missing_area_slots():
     from archer_processor.services.capture_areas import valid_areas
     assert not valid_areas({"ClinVar:2": ["#title"]})
     assert not valid_areas({"ClinVar": ["#title"], "ClinVar:3": ["#info"]})
+
+
+def test_franklin_uses_custom_capture_only_after_identity_match(tmp_path):
+    page = RecordPage()
+    page.url = "https://franklin.genoox.com/clinical-db/variant/snpTumor/chr17-1000-A-T"
+    page.text = "GENE c.10A>T\nSuggested classification\nUncertain"
+    service = BrowserReviewService(capture_areas={"Franklin": ["#title"]})
+    result = service._capture_result("Franklin", example(), page, tmp_path)
+    assert result.status == "found"
+    assert len(page.images) == 1
+    page.url = page.url.replace("1000", "1001")
+    assert service._capture_result("Franklin", example(), page, tmp_path).status == "identity_mismatch"
+    assert len(page.images) == 1
+
+
+def test_changed_structure_requires_review_before_capture(tmp_path):
+    page = RecordPage()
+    service = BrowserReviewService(capture_areas={"ClinVar": ["#title"]}, capture_signatures={"ClinVar": "0"*64})
+    item = service._lookup_clinvar_variant(page, example(), tmp_path)
+    assert item.status == "partial_capture" and item.raw["layout_warning"]
+    assert not page.images
+
+
+def test_observed_change_comes_from_matched_record(tmp_path):
+    from archer_processor.gui.widgets.search_plan import observed_identity
+    page = RecordPage()
+    service = BrowserReviewService(capture_areas={"ClinVar": ["#title"], "OncoKB": ["#title"]})
+    result = service._lookup_clinvar_variant(page, example(), tmp_path)
+    assert "c.10A>T" in observed_identity(result)
+    page.url = "https://www.oncokb.org/gene/GENE/somatic/K4*"
+    page.text = "GENE K4*\nVariant Overview\nOncogenicity\nUnknown"
+    result = service._capture_result("OncoKB", example(), page, tmp_path)
+    assert "GENE K4*" in observed_identity(result)

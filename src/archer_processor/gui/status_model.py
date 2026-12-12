@@ -83,6 +83,7 @@ class StatusCell:
     state: CellState
     label: str
     detail: str = ""
+    coverage: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,74 +142,98 @@ def build_patient_status_rows(
     active: tuple[str, str] | set[tuple[str, str]] | None = None,
     active_keys: set[tuple[str, str]] | None = None,
     selected_sources: set[str] | None = None,
+    search_variants: Sequence[VariantRecord] | None = None,
 ) -> list[PatientStatusRow]:
     grouped: dict[str, list[VariantRecord]] = {}
     for variant in variants:
         grouped.setdefault(variant.patient_id, []).append(variant)
 
+    # Use the exact row selection from the queue, including duplicate TSV keys.
+    eligible = {}
+    for variant in variants if search_variants is None else search_variants:
+        if f"{variant.sample}|{variant.hgvsc}" not in skipped_keys:
+            eligible.setdefault(variant.patient_id, []).append(variant)
     rows: list[PatientStatusRow] = []
     active_sources = {active} if isinstance(active, tuple) else (active or set())
     for patient_id, patient_variants in grouped.items():
+        wanted = eligible.get(patient_id, [])
+        total = len(wanted)
+        excluded = len(patient_variants) - total
         cells: dict[str, StatusCell] = {}
         for database in databases:
             states: list[CellState] = []
             details: list[str] = []
-            lookup_counts: Counter[str] = Counter()
-            for variant in patient_variants:
+            hits = attempted = 0
+            layout_warning = False
+            for variant in wanted:
                 key = f"{variant.sample}|{variant.hgvsc}"
-                if key in skipped_keys:
-                    states.append(CellState.SKIPPED)
-                else:
-                    item = next(
-                        (
-                            candidate
-                            for candidate in evidence.get(key, [])
-                            if candidate.database == database
-                        ),
-                        None,
+                item = next(
+                    (
+                        candidate
+                        for candidate in evidence.get(key, [])
+                        if candidate.database == database
+                    ),
+                    None,
+                )
+                if item is None:
+                    state = (
+                        CellState.NOT_SELECTED
+                        if selected_sources is not None and database not in selected_sources
+                        else CellState.QUEUED
                     )
-                    if item is None:
-                        state = (
-                            CellState.NOT_SELECTED
-                            if selected_sources is not None and database not in selected_sources
-                            else CellState.QUEUED
-                        )
-                    else:
-                        state = cell_state_for_evidence(item)
-                    if (
-                        (patient_id, database) in active_sources
-                        and (active_keys is None or (key, database) in active_keys)
-                        and state in {CellState.QUEUED, CellState.RETRY}
-                    ):
-                        state = CellState.RUNNING
-                    states.append(state)
-                    if item is not None and item.summary:
-                        details.append(f"{variant.display_name}: {item.summary}")
-                    elif state is CellState.NOT_SELECTED:
-                        details.append("This source is not selected for the current search.")
-                    if item is not None:
-                        lookup = item.raw.get("lookup_status", item.status) if database == "MTBP" else item.status
-                        if lookup in {"found", "not_found"}:
-                            lookup_counts[lookup] += 1
-            state = max(states, key=STATE_PRIORITY.get)
+                else:
+                    state = cell_state_for_evidence(item)
+                    if (database == "MTBP" and state == CellState.COMPLETE
+                            and item.raw.get("match_basis") == "unique_gene_without_reported_identity"):
+                        state = CellState.MANUAL_REVIEW
+                if (
+                    (patient_id, database) in active_sources
+                    and (active_keys is None or (key, database) in active_keys)
+                    and state in {CellState.QUEUED, CellState.RETRY}
+                ):
+                    state = CellState.RUNNING
+                states.append(state)
+                if item is not None:
+                    attempted += 1
+                    lookup = item.status
+                    if database == "MTBP" or item.status == "partial_capture":
+                        lookup = item.raw.get("lookup_status", item.status)
+                    hits += int(lookup == "found" and state != CellState.MANUAL_REVIEW)
+                    layout_warning |= bool(item.raw.get("layout_warning") or item.status == "layout_changed"
+                                           or item.raw.get("failure_kind") == "layout_changed")
+                    details.append(f"{variant.display_name} · {item.status} · {item.summary}")
+                elif state is CellState.NOT_SELECTED:
+                    details.append("This source is not selected for the current search.")
+                else:
+                    details.append(f"{variant.display_name} · {STATE_LABELS[state]}")
+            state = max(states, key=STATE_PRIORITY.get, default=CellState.SKIPPED)
             counts = Counter(states)
             label = STATE_LABELS[state]
             if len(counts) > 1:
-                label += f" ({counts[state]}/{len(states)})"
-            if lookup_counts:
-                outcomes = []
-                if state not in {CellState.COMPLETE, CellState.NOT_FOUND}:
-                    outcomes.append(label)
-                if lookup_counts["found"]:
-                    outcomes.append(f"Treff {lookup_counts['found']}")
-                if lookup_counts["not_found"]:
-                    outcomes.append(f"Ingen treff {lookup_counts['not_found']}")
-                label = "\n".join(outcomes)
+                label += f" ({counts[state]}/{total})"
+            coverage = ""
+            if attempted:
+                if state in {CellState.QUEUED, CellState.RUNNING, CellState.NOT_SELECTED}:
+                    if hits:
+                        label += f"\nTreff {hits}/{total}"
+                else:
+                    complete = counts[CellState.COMPLETE] == total and hits == total
+                    coverage = "green" if complete else "yellow" if hits else "red"
+                    if layout_warning:
+                        label = "Sjekk nettsiden"
+                        coverage = "yellow" if hits else "red"
+                    elif state in {CellState.COMPLETE, CellState.NOT_FOUND}:
+                        label = "" if hits or counts[CellState.NOT_FOUND] == total else "Uten resultat"
+                    if counts[CellState.NOT_FOUND] == total and not layout_warning:
+                        label = f"Ingen treff 0/{total}"
+                    else:
+                        label = (label + "\n" if label else "") + f"Treff {hits}/{total}"
             summary = " · ".join(
                 f"{STATE_LABELS[item_state]}: {count}"
                 for item_state, count in counts.items()
             )
-            cells[database] = StatusCell(state, label, "\n".join([summary, *details]))
+            scope = f"{total} til søk · {excluded} utelatt"
+            cells[database] = StatusCell(state, label, "\n".join([scope, summary, *details]), coverage)
 
         report_state = {
             "created": CellState.REPORT_SAVED,
@@ -217,5 +242,5 @@ def build_patient_status_rows(
             "failed": CellState.RETRY,
         }.get(report_outcomes.get(patient_id, ""), CellState.NOT_READY)
         cells["Report"] = StatusCell(report_state, STATE_LABELS[report_state])
-        rows.append(PatientStatusRow(patient_id, len(patient_variants), cells))
+        rows.append(PatientStatusRow(patient_id, total, cells))
     return rows

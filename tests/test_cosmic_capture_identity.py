@@ -158,3 +158,15 @@ def test_cosmic_does_not_invent_transcript_conflict_for_unqualified_input(servic
 
     assert evidence.status == "found"
     assert len(page.captures) == 3
+
+
+def test_custom_areas_follow_filter_and_identity_checks(service, tmp_path, monkeypatch):
+    page = CapturePage("Mutation ID: COSM123\nOverview\nTissue distribution\nSamples")
+    service.capture_areas = {"COSMIC": ["#overview"]}
+    seen = []
+    monkeypatch.setattr("archer_processor.services.browser_review.capture_selected",
+                        lambda page, db, keys, *args: seen.append((db, keys)))
+    item = service._capture_cosmic_result(requested_variant(), page, tmp_path)
+    assert item.status == "found" and item.raw["sample_filter"] == "lymphoid"
+    assert seen == [("COSMIC", ["#overview"])]
+    assert not page.captures

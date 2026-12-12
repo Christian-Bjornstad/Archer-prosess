@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from PIL import Image
 
-from archer_processor.services.capture_areas import area_clip, read_sections
+from archer_processor.services.capture_areas import area_clip, read_sections, structure_signature
 from archer_processor.services.edge_cdp import sync_edge_cdp
 
 
@@ -31,6 +31,10 @@ def main():
         page.evaluate("document.querySelector('section').style.marginTop = '130px'")
         clip = area_clip(read_sections(page), keys)
         assert clip["height"] == 430
+        before = structure_signature(layout, keys)
+        assert structure_signature(read_sections(page), keys) == before
+        page.evaluate("document.querySelector('section').setAttribute('role', 'alert')")
+        assert structure_signature(read_sections(page), keys) != before
         path = Path(folder) / "area.png"
         page.screenshot(path=str(path), clip=clip)
         with Image.open(path) as image:

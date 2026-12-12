@@ -193,7 +193,7 @@ def test_compact_column_headers_keep_provider_offsets(qt_app):
     matrix = matrix_with_patients()
 
     assert [matrix.horizontalHeaderItem(column).text() for column in range(4)] == [
-        "Pasient", "Varianter", "ClinVar", "Vedlegg",
+        "Pasient", "Til søk", "ClinVar", "Vedlegg",
     ]
     assert matrix.columnWidth(0) == 160
     assert matrix.columnWidth(1) == 80

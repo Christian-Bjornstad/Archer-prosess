@@ -647,6 +647,7 @@ class DatabaseWorker(QObject):
             pause_wait=self._wait_if_paused,
             search_preferences=self.settings.search_preferences,
             capture_areas=self.settings.capture_areas,
+            capture_signatures=self.settings.capture_signatures,
             browser_background=self.settings.browser_background,
         )
 
@@ -1238,6 +1239,7 @@ class BrowserReviewWorker(QObject):
             pause_wait=self._wait_if_paused,
             search_preferences=self.settings.search_preferences,
             capture_areas=self.settings.capture_areas,
+            capture_signatures=self.settings.capture_signatures,
             browser_background=self.settings.browser_background,
         )
 
@@ -3501,6 +3503,9 @@ class MainWindow(QMainWindow):
         blocker = self.select_all_patients_check.blockSignals(True)
         self.select_all_patients_check.setChecked(bool(total and count == total))
         self.select_all_patients_check.blockSignals(blocker)
+        if selected:
+            n = len(self._variants_for_search(patient_ids=set(selected)))
+            self.priority_selection_status.setText(f"{count} av {total} pasienter avkrysset · {n} til søk")
         self.select_all_patients_check.setEnabled(bool(total))
         available = self.result is not None and not self._operation_active
         sources = [db for db, check in self.db_checks.items() if check.isChecked()]
@@ -3862,15 +3867,6 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "status_matrix"):
             return
         variants = self.result.variants if self.result else []
-        searchable_keys = {
-            BrowserReviewService.variant_key(variant)
-            for variant in self._variants_for_search()
-        }
-        skipped_keys = {
-            BrowserReviewService.variant_key(variant)
-            for variant in variants
-            if BrowserReviewService.variant_key(variant) not in searchable_keys
-        }
         report_statuses = {
             patient_id: outcome.status
             for patient_id, outcome in self.report_outcomes.items()
@@ -3880,7 +3876,8 @@ class MainWindow(QMainWindow):
                 variants,
                 databases=self.databases,
                 evidence=self.evidence,
-                skipped_keys=skipped_keys,
+                skipped_keys=set(),
+                search_variants=self._variants_for_search(),
                 report_outcomes=report_statuses,
                 active=self._active_sources,
                 active_keys=self._search_pending_pairs,
@@ -3945,7 +3942,7 @@ class MainWindow(QMainWindow):
         if self.result:
             sources = "1 kilde" if len(selected) == 1 else f"{len(selected)} kilder"
             units = "variant" if variants == 1 else "varianter"
-            self.evidence_summary.setText(f"{sources} · {pending} av {variants} {units} har uferdige oppslag")
+            self.evidence_summary.setText(f"{sources} · {variants} {units} til søk · {len(self.result.variants) - variants} utelatt · {pending} uferdige")
         else:
             self.evidence_summary.setText('Opprett eller åpne en analyse for å søke.')
         self.selection_status.setText(

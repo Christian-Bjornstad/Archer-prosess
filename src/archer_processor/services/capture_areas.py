@@ -1,6 +1,7 @@
 """Select stable, visible page sections from fixed public examples in Edge."""
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from pathlib import Path
@@ -12,6 +13,8 @@ from .capture_validation import CaptureValidation, IncompleteCaptureError
 
 
 EXAMPLES = {
+    "Franklin": "https://franklin.genoox.com/clinical-db/variant/snpTumor/chr17-7578406-C-T",
+    "COSMIC": "https://cancer.sanger.ac.uk/cosmic/search?q=COSM476",
     "ClinVar": "https://www.ncbi.nlm.nih.gov/clinvar/variation/12374/",
     "OncoKB": "https://www.oncokb.org/gene/BRAF/somatic/V600E",
 }
@@ -32,8 +35,14 @@ SECTIONS_JS = r"""() => {
     const name = node.tagName.toLowerCase();
     const keys = Array.from(node.classList).filter(c => token.test(c)).map(c => name+'.'+c);
     if (token.test(node.id)) keys.unshift('#'+node.id);
+    const heading = node.querySelector('h1,h2,h3,h4')?.textContent.trim();
+    if (name === 'section' && ['Overview','Tissue distribution','Samples'].includes(heading)) {
+      keys.unshift('section.vpm-' + heading.replaceAll(' ', '-'));
+    }
+    const kind = [name, node.getAttribute('role') || '', node.closest('main,article,aside')?.tagName || '',
+                  ...['table','h1,h2,h3,h4','canvas,svg'].map(q => Number(!!node.querySelector(q)))].join(':');
     for (const key of keys) {
-      boxes.push({key, x:r.x, y:r.y, width:r.width, height:r.height});
+      boxes.push({key, kind, x:r.x, y:r.y, width:r.width, height:r.height});
     }
   }
   return {width:root.scrollWidth, height:root.scrollHeight, boxes};
@@ -67,11 +76,33 @@ def valid_areas(values: object) -> bool:
     )
 
 
+def valid_signatures(values, areas):
+    return isinstance(values, dict) and all(
+        key in areas and isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value)
+        for key, value in values.items()
+    )
+
+
+def structure_signature(layout, keys):
+    # Ignore coordinates, text, patient data and dynamically generated content.
+    parts = [key + ":" + layout["boxes"][key].get("kind", "") for key in keys]
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()
+
+
+class LayoutChanged(ValueError):
+    pass
+
+
 def check_record_url(database: str, url: str) -> None:
     parsed = urlsplit(url)
+    paths = {
+        "ClinVar": ("/clinvar/variation/",),
+        "OncoKB": ("/gene/", "/hgvsg/"),
+        "Franklin": ("/clinical-db/variant/snpTumor/", "/clinical-db/variant/snp/"),
+        "COSMIC": ("/cosmic/mutation/overview",),
+    }
     if (parsed.scheme != "https" or parsed.netloc != urlsplit(EXAMPLES[database]).netloc
-            or not parsed.path.startswith(("/clinvar/variation/",) if database == "ClinVar"
-                                          else ("/gene/", "/hgvsg/"))):
+            or not parsed.path.startswith(paths[database])):
         raise ValueError("Edge viser ikke en resultatside fra valgt kilde.")
 
 
@@ -107,15 +138,26 @@ def area_clip(layout: dict, keys: list[str]) -> dict[str, float]:
 
 
 def capture_selected(page: Any, database: str, keys: list[str], path: Path,
-                     validator: Callable[[Path], CaptureValidation]) -> None:
+                     validator: Callable[[Path], CaptureValidation], signature: str = "") -> None:
     url = page.url
     check_record_url(database, url)
-    clip = area_clip(read_sections(page), keys)
+
+    def checked_clip():
+        layout = read_sections(page)
+        try:
+            box = area_clip(layout, keys)
+        except ValueError as exc:
+            raise LayoutChanged(str(exc)) from exc
+        if signature and structure_signature(layout, keys) != signature:
+            raise LayoutChanged("Oppbygningen av utsnittet er endret. Kontroller boksene på nytt.")
+        return box
+
+    clip = checked_clip()
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".pending.png")
     try:
         page.screenshot(path=str(temporary), clip=clip)
-        if page.url != url or area_clip(read_sections(page), keys) != clip:
+        if page.url != url or checked_clip() != clip:
             raise ValueError("Innholdet flyttet seg under opptaket. Prøv igjen.")
         validation = validator(temporary)
         if not validation.valid:
@@ -139,7 +181,25 @@ def preview_sections(
         page = context.new_page()
         page.goto(EXAMPLES[database], wait_until="domcontentloaded", timeout=30_000)
         page.bring_to_front()
-        ready = r"Variation ID|VCV\d+" if database == "ClinVar" else r"Variant Overview|Oncogenicity"
+        ready = {
+            "ClinVar": r"Variation ID|VCV\d+", "OncoKB": r"Variant Overview|Oncogenicity",
+            "Franklin": r"Suggested classification|Somatic Clinical Evidence", "COSMIC": r"\bCOSM476\b",
+        }[database]
+        if database == "COSMIC":
+            from .browser_review import BrowserReviewService
+            from archer_processor.core.models import VariantRecord
+            service = BrowserReviewService(stop_requested=cancelled, navigation_timeout_ms=15000)
+            example = VariantRecord(Path("example.tsv"), 1, "Example", "BRAF", "", cosmic_id="COSM476")
+            service._resolve_cosmic_mutation_page(page, example)
+            cosmic_url = page.url
+            check_record_url(database, cosmic_url)
+            # Do not require the old Overview and Tissue headings to edit their replacements.
+            service._cosmic_section(page, "Samples").locator("input[type='search']").wait_for(
+                state="visible", timeout=15000
+            )
+            section = service._cosmic_section(page, "Samples")
+            section.locator("input[type='search']").fill("lymphoid")
+            page.wait_for_timeout(1200)
         # Allow staff to complete a browser check in the visible Edge window.
         for _ in range(225):
             if cancelled():
@@ -149,7 +209,21 @@ def preview_sections(
             page.wait_for_timeout(400)
         else:
             raise ValueError("Fant ikke resultatet. Kontroller tilgang og innlogging i Edge.")
-        if page.url.rstrip("/") != EXAMPLES[database].rstrip("/"):
+        check_record_url(database, page.url)
+        if database == "Franklin":
+            from .browser_review import BrowserReviewService
+            if urlsplit(page.url).path.rstrip("/") != urlsplit(EXAMPLES[database]).path.rstrip("/"):
+                raise ValueError("Franklin har forlatt eksempelsiden.")
+            BrowserReviewService().prepare_franklin_area(page)
+            check_record_url(database, page.url)
+            if urlsplit(page.url).path.rstrip("/") != urlsplit(EXAMPLES[database]).path.rstrip("/"):
+                raise ValueError("Franklin har forlatt eksempelsiden.")
+        expected_url = EXAMPLES[database]
+        if database == "COSMIC":
+            expected_url = cosmic_url
+        elif database == "Franklin":
+            expected_url = page.url
+        if page.url.rstrip("/") != expected_url.rstrip("/"):
             raise ValueError("Edge har forlatt eksempelsiden. Prøv på nytt.")
         dismiss_known_overlays(page)
         page.evaluate("window.scrollTo(0,0)")
@@ -165,6 +239,6 @@ def preview_sections(
         if not layout["boxes"]:
             raise ValueError("Ingen entydige bokser ble funnet på eksempelsiden.")
         image = page.preview_png(layout["width"], layout["height"])
-        if page.url.rstrip("/") != EXAMPLES[database].rstrip("/"):
+        if page.url.rstrip("/") != expected_url.rstrip("/"):
             raise ValueError("Edge har forlatt eksempelsiden. Prøv på nytt.")
         return image, layout

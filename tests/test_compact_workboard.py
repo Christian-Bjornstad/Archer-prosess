@@ -137,3 +137,23 @@ def test_patient_detail_opens_correct_search_without_changing_checked_scope(qt_a
     assert seen == [('Franklin', 'DEMO-2')]
     assert window.status_matrix.selected_patients() == ['DEMO-1']
     window.close()
+
+
+def test_matrix_counts_requested_rows_only_even_with_shared_key(qt_app, tmp_path):
+    from dataclasses import replace
+    window = loaded_window(tmp_path)
+    item = window.result.variants[0]
+    window.result.variants = [item, replace(item, source_row=3, matched_rules=["Artifact"]),
+                              replace(item, source_row=4, hgvsc="c.11A>T", decision="excluded")]
+    window.included_only_check.setChecked(True)
+    window.evidence[f"{item.sample}|{item.hgvsc}"] = [DatabaseEvidence("Franklin", "found")]
+    window._update_evidence_summary()
+    matrix = window.status_matrix
+    column = 2 + window.databases.index("Franklin")
+    assert matrix.item(0, 1).text() == "1"
+    assert matrix.item(0, column).text() == "Treff 1/1"
+    assert matrix.item(0, column).background().color().name() == "#d8f3e2"
+    window.included_only_check.setChecked(False)
+    assert matrix.item(0, 1).text() == "2"
+    assert matrix.item(0, column).background().color().name() != "#d8f3e2"
+    window.close()

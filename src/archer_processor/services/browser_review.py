@@ -18,7 +18,9 @@ from PIL import Image, PngImagePlugin
 from archer_processor.core.highlights import is_automatic_database_skip
 from archer_processor.core.models import DatabaseEvidence, VariantRecord
 from archer_processor.core.variant_key_guard import validate_variant_keys
-from archer_processor.services.capture_areas import areas_for, capture_selected, valid_areas
+from archer_processor.services.capture_areas import (
+    LayoutChanged, area_slots, areas_for, capture_selected, valid_areas, valid_signatures,
+)
 from archer_processor.services.search_options import preference_key, valid_preferences
 from archer_processor.services.genomic_notation import format_mtbp_grch37
 from archer_processor.services.mtbp_report_dom import MTBP_TABLE_ROWS_JS
@@ -136,6 +138,7 @@ class BrowserReviewService:
         pause_wait: Callable[[], None] | None = None,
         browser_background: bool = True,
         search_preferences: dict[str, str] | None = None,
+        capture_signatures: dict[str, str] | None = None,
         capture_areas: dict[str, list[str]] | None = None,
         capture_validator: Callable[[Path], CaptureValidation] = validate_capture,
     ) -> None:
@@ -166,7 +169,8 @@ class BrowserReviewService:
         self.pause_wait = pause_wait or (lambda: None)
         self.browser_background = bool(browser_background)
         self.capture_areas = deepcopy(capture_areas or {})
-        if not valid_areas(self.capture_areas):
+        self.capture_signatures = dict(capture_signatures or {})
+        if not valid_areas(self.capture_areas) or not valid_signatures(self.capture_signatures, self.capture_areas):
             raise ValueError("Ugyldig bildeutsnitt.")
         self.search_preferences = dict(search_preferences or {})
         if not valid_preferences(self.search_preferences):
@@ -1375,6 +1379,7 @@ class BrowserReviewService:
                 raw={
                     "assembly_verified": "GRCh37",
                     "identity_verification": asdict(verification),
+                    "matched_change": _matched_clinvar_change(body_text, variant),
                     "query_attempts": list(attempts),
                 },
             )
@@ -1384,6 +1389,7 @@ class BrowserReviewService:
                 )
             except Exception as exc:
                 evidence.status = "partial_capture"
+                evidence.raw["lookup_status"] = "found"
                 evidence.raw["failure_stage"] = "capture"
                 evidence.summary = f"ClinVar-varianten ble kontrollert, men bildet mangler. {exc}"
                 return evidence
@@ -1484,12 +1490,17 @@ class BrowserReviewService:
             try:
                 if evidence.url != page.url:
                     raise ValueError("Resultatsiden har endret seg etter variantkontrollen.")
-                capture_selected(page, evidence.database, keys, target, self.capture_validator)
+                slot = area_slots(evidence.database)[index - 1]
+                capture_selected(page, evidence.database, keys, target, self.capture_validator,
+                                 self.capture_signatures.get(slot, ""))
             except Exception as exc:
                 for image in images:
                     Path(image["path"]).unlink(missing_ok=True)
                 evidence.status = "partial_capture"
+                evidence.raw["lookup_status"] = "found"
                 evidence.raw["failure_stage"] = "capture"
+                if isinstance(exc, LayoutChanged):
+                    evidence.raw["layout_warning"] = str(exc)
                 evidence.summary += f" Valgt bildeutsnitt {index}/{len(groups)} kunne ikke brukes. {exc}"
                 return evidence
             images.append({"label": f"{evidence.database} · utsnitt {index}/{len(groups)}",
@@ -1583,8 +1594,9 @@ class BrowserReviewService:
                     detail.group(0) if detail else "COSMIC mutation was not found.",
                 )
             try:
-                self._cosmic_section(page, "Overview")
-                self._cosmic_section(page, "Tissue distribution")
+                if "COSMIC" not in self.capture_areas:
+                    self._cosmic_section(page, "Overview")
+                    self._cosmic_section(page, "Tissue distribution")
                 rows = self._cosmic_section(page, "Samples").locator("tbody tr")
                 if rows.count() > 0:
                     return
@@ -1639,8 +1651,10 @@ class BrowserReviewService:
             )
 
         base_path = self._screenshot_path(artifact_directory, "COSMIC", variant)
-        overview = self._cosmic_section(page, "Overview")
-        tissue = self._cosmic_section(page, "Tissue distribution")
+        custom = "COSMIC" in self.capture_areas
+        if not custom:
+            overview = self._cosmic_section(page, "Overview")
+            tissue = self._cosmic_section(page, "Tissue distribution")
         samples = self._cosmic_section(page, "Samples")
         search = samples.locator("input[type='search']")
         if search.count() != 1:
@@ -1651,25 +1665,26 @@ class BrowserReviewService:
         visible_lymphoid_rows = [text for text in rows if "lymphoid" in text.lower()]
         source_url = _cosmic_source_url(page.url, variant.cosmic_id)
 
-        screenshot_specs = [
-            ("COSMIC overview", overview, base_path),
-            (
-                "COSMIC tissue distribution",
-                tissue,
-                base_path.with_name(f"{base_path.stem}-tissue-distribution.png"),
-            ),
-            (
-                "COSMIC samples filtered to lymphoid",
-                samples,
-                base_path.with_name(f"{base_path.stem}-samples-lymphoid.png"),
-            ),
-        ]
-        screenshots: list[dict[str, str]] = []
-        for label, section, screenshot_path in screenshot_specs:
-            section.screenshot(path=str(screenshot_path))
-            screenshots.append(
-                {"label": label, "path": str(screenshot_path), "url": source_url}
-            )
+        screenshots = []
+        if not custom:
+            screenshot_specs = [
+                ("COSMIC overview", overview, base_path),
+                (
+                    "COSMIC tissue distribution",
+                    tissue,
+                    base_path.with_name(f"{base_path.stem}-tissue-distribution.png"),
+                ),
+                (
+                    "COSMIC samples filtered to lymphoid",
+                    samples,
+                    base_path.with_name(f"{base_path.stem}-samples-lymphoid.png"),
+                ),
+            ]
+            for label, section, screenshot_path in screenshot_specs:
+                section.screenshot(path=str(screenshot_path))
+                screenshots.append(
+                    {"label": label, "path": str(screenshot_path), "url": source_url}
+                )
 
         summary = (
             f"COSMIC web evidence captured for {cosmic_id or variant.cosmic_id}: "
@@ -1695,6 +1710,12 @@ class BrowserReviewService:
                 ),
             },
         )
+        evidence.raw["record_ids"] = _cosmic_identifiers(body_text)[:5]
+        if custom:
+            evidence.raw.pop("screenshot")
+            evidence.raw.pop("screenshots")
+            evidence.raw.pop("captured_at")
+            evidence.summary = f"COSMIC · {cosmic_id} · lymphoid · {len(visible_lymphoid_rows)} rader."
         if cosmic_id != original_cosmic_id:
             self._verify_cosmic_grch37(page)
             evidence.raw.update({
@@ -1705,6 +1726,8 @@ class BrowserReviewService:
                 "migration_source_url": page.url,
             })
             evidence.summary = f"endret cosmic id: {original_cosmic_id} → {cosmic_id}. {evidence.summary}"
+        if custom:
+            return self._capture_chosen_area(page, variant, evidence, artifact_directory)
         self._write_audit(evidence, base_path.with_suffix(".audit.json"))
         return evidence
 
@@ -1931,7 +1954,7 @@ class BrowserReviewService:
                     "Franklin", variant, page, artifact_directory
                 )
                 evidence.accession = query
-                if evidence.status != "found":
+                if evidence.status != "found" or "Franklin" in self.capture_areas:
                     return evidence
                 try:
                     assessment = self._capture_franklin_assessment_with_retry(
@@ -1944,6 +1967,7 @@ class BrowserReviewService:
                         f"{exc}"
                     )
                     evidence.status = "partial_capture"
+                    evidence.raw["lookup_status"] = "found"
                     evidence.raw["failure_stage"] = "assessment_capture"
                     evidence.summary = (
                         f"{evidence.summary} Franklin screenshots require retry."
@@ -3314,6 +3338,14 @@ class BrowserReviewService:
                 url=current_url,
             )
         if database == "Franklin":
+            if database in self.capture_areas:
+                self.prepare_franklin_area(page)
+                current_url = page.url
+                body_text = page.locator("body").inner_text(timeout=self.navigation_timeout_ms)
+                parsed = parse_franklin_page(body_text, variant, current_url)
+                if parsed.status != "found":
+                    return parsed
+                return self._capture_chosen_area(page, variant, parsed, artifact_directory)
             screenshots = self._capture_franklin_computed_pages(
                 page, variant, artifact_directory
             )
@@ -3371,6 +3403,19 @@ class BrowserReviewService:
         ).evaluate_all(
             "nodes => nodes.forEach(node => node.remove())"
         )
+
+    def prepare_franklin_area(self, page: Any) -> None:
+        """Use the same computed view for the editor and actual captures."""
+        tab = page.get_by_role("tab", name="Computed Classification", exact=True)
+        if tab.count() == 1:
+            tab.click()
+            page.get_by_text("Suggested classification", exact=True).first.wait_for(
+                state="visible", timeout=self.navigation_timeout_ms
+            )
+            self._close_franklin_side_panel(page)
+            self._activate_franklin_classification_subtab(page, "ACMG Classification")
+        if "Suggested classification" not in page.locator("body").inner_text(timeout=self.navigation_timeout_ms):
+            raise LayoutChanged("Franklin mangler klassifiseringsfeltet. Kontroller nettsiden.")
 
     def _capture_franklin_computed_pages(
         self,
@@ -4661,18 +4706,23 @@ def _oncokb_page_matches_variant(
             unquote(parsed_url.path).rstrip("/") == f"/hgvsg/{expected_hgvsg}"
             and reference_genomes == ["grch37"]
         )
+    return bool(_oncokb_matched_text(body_text, variant))
+
+
+def _oncokb_matched_text(body_text: str, variant: VariantRecord) -> str:
     protein = _protein_change(variant.hgvsp)
     alteration = (
         protein if protein not in {"", "?", "=", "-", "."}
         else _cdna_change(variant.hgvsc)
     )
-    return bool(
-        variant.symbol and alteration and re.search(
-            r"(?<![A-Za-z0-9_])" + re.escape(variant.symbol)
-            + r"[\s:(),;/|\-]*" + re.escape(alteration)
-            + r"(?![A-Za-z0-9_*>+\-])", body_text or "", re.I,
-        )
+    if not variant.symbol or not alteration:
+        return ""
+    match = re.search(
+        r"(?<![A-Za-z0-9_])" + re.escape(variant.symbol)
+        + r"[\s:(),;/|\-]*" + re.escape(alteration)
+        + r"(?![A-Za-z0-9_*>+\-])", body_text or "", re.I,
     )
+    return " ".join(match.group().split()) if match else ""
 
 
 def _contains_hgvs_change(text: str, change: str) -> bool:
@@ -4723,6 +4773,19 @@ def _clinvar_protein_query(variant: VariantRecord) -> str:
         f"{variant.symbol.strip()} {protein}"
         if variant.symbol and re.fullmatch(r"[A-Z]\d+[A-Z*]", protein) else ""
     )
+
+
+def _matched_clinvar_change(text: str, variant: VariantRecord) -> str:
+    cdna = _cdna_change(variant.hgvsc)
+    if cdna:
+        pattern = r"\s*".join(re.escape(char) for char in cdna)
+        match = re.search(r"(?<![A-Za-z0-9_])" + pattern + r"(?![A-Za-z0-9_*>+\-])", text, re.I)
+        if match:
+            return "".join(match.group().split())
+    expected = _protein_change(variant.hgvsp).casefold()
+    return next((m.group() for m in re.finditer(
+        r"\bp\.\(?[A-Za-z*]+\d+[A-Za-z*]+\)?(?=$|[^A-Za-z0-9])", text, re.I)
+        if expected and _protein_change(m.group()).casefold() == expected), "")
 
 
 def _clinvar_protein_matches(text: str, variant: VariantRecord) -> bool:
@@ -4930,7 +4993,10 @@ def parse_oncokb_page(
         accession=page_identity,
         clinical_significance=oncogenicity,
         url=url,
-        raw={"oncogenicity": oncogenicity, "biological_effect": biological_effect},
+        raw={"oncogenicity": oncogenicity, "biological_effect": biological_effect,
+             "matched_change": ("Adresse · " + unquote(urlsplit(url).path).split("/")[-1]
+                                if "/hgvsg/" in url.casefold()
+                                else _oncokb_matched_text(body_text, variant))},
     )
 
 
@@ -5255,6 +5321,7 @@ def _franklin_identity(
             True,
             "exact_transcript",
             "Transcript cDNA matched exactly.",
+            returned,
         )
     if expected and returned:
         return IdentityVerification(

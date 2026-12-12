@@ -25,6 +25,13 @@ _STATE_COLORS = {
 }
 
 
+_COVERAGE_COLORS = {
+    "green": ("#D8F3E2", "#115F38"),
+    "yellow": ("#FFF0B8", "#714600"),
+    "red": ("#FFE0DF", "#9C211D"),
+}
+
+
 _DISPLAY_LABELS = {
     "Running": "Søker", "Queued": "Venter", "Retry": "Prøv igjen",
     "Error": "Feil", "Not found": "Ingen treff", "Complete": "Utført",
@@ -56,8 +63,16 @@ class StatusMatrix(QTableWidget):
         super().__init__(0, 3 + len(self.databases))
         self.setObjectName("PatientStatusMatrix")
         self.setHorizontalHeaderLabels(
-            ["Pasient", "Varianter", *self.databases, "Vedlegg"]
+            ["Pasient", "Til søk", *self.databases, "Vedlegg"]
         )
+        self.horizontalHeaderItem(1).setToolTip(
+            "Antall varianter i søkeutvalget etter filtrering. Artefakter og utelatte rader teller ikke."
+        )
+        for column in range(2, 2 + len(self.databases)):
+            self.horizontalHeaderItem(column).setToolTip(
+                "Treff / til søk · grønt ved alle fullført, gult ved delvis treff, rødt ved null. "
+                "Se status for feil og uferdige søk. Dobbeltklikk for detaljer."
+            )
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -179,7 +194,7 @@ class StatusMatrix(QTableWidget):
                     tooltip = cell.detail or cell.label
                     if item.toolTip() != tooltip:
                         item.setToolTip(tooltip)
-                    background, foreground = map(QColor, _STATE_COLORS[cell.state])
+                    background, foreground = map(QColor, _COVERAGE_COLORS.get(cell.coverage, _STATE_COLORS[cell.state]))
                     if item.background().color() != background:
                         item.setBackground(background)
                     if item.foreground().color() != foreground:

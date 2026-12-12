@@ -9,7 +9,7 @@ from typing import Any
 from archer_processor.core import default_artifact_rules
 from archer_processor.core.rules import artifact_filter_rules, legacy_artifact_rules, merge_v7_artifacts
 from archer_processor.services import credentials
-from archer_processor.services.capture_areas import valid_areas
+from archer_processor.services.capture_areas import valid_areas, valid_signatures
 from archer_processor.services.search_options import valid_preferences
 
 
@@ -38,6 +38,7 @@ class AppSettings:
     mtbp_timeout_minutes: int = 20
     search_included_only: bool = True
     search_preferences: dict[str, str] = field(default_factory=dict)
+    capture_signatures: dict[str, str] = field(default_factory=dict)
     capture_areas: dict[str, list[str]] = field(default_factory=dict)
     gnomad_dataset: str = "gnomad_r2_1"
     mtbp_cancer_type: str = "Blood"
@@ -125,6 +126,10 @@ class AppSettings:
                     data[name] = expected
                     warnings.append(f"Ugyldig innstilling '{name}': standardverdien er brukt. Kontroller Innstillinger.")
             settings = cls(**{key: value for key, value in data.items() if key in persisted_fields})
+            if not valid_signatures(settings.capture_signatures, settings.capture_areas):
+                settings.capture_signatures = {}
+                settings.capture_areas = {}
+                warnings.append("Ugyldig strukturkontroll. Kontroller bildeutsnittene på nytt.")
             settings.load_warnings = warnings
         except Exception:
             settings = cls()
@@ -202,7 +207,7 @@ class AppSettings:
         return settings
 
     def save(self) -> None:
-        if not valid_areas(self.capture_areas):
+        if not valid_areas(self.capture_areas) or not valid_signatures(self.capture_signatures, self.capture_areas):
             raise ValueError("Ugyldig bildeutsnitt. Velg utsnitt på nytt.")
         if not valid_preferences(self.search_preferences):
             raise ValueError("Ugyldig søkevalg. Gjenopprett standardvalgene.")
