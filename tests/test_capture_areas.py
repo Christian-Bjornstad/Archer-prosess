@@ -253,3 +253,27 @@ def test_default_clinvar_capture_failure_reports_first_frame(tmp_path, monkeypat
     result = service._lookup_clinvar_variant(RecordPage(), example(), tmp_path)
     assert result.status == "partial_capture" and result.raw["failed_frame"] == 1
     assert result.raw["lookup_status"] == "found"
+
+
+@pytest.mark.parametrize("movement", ["once", "continuous", "redirect"])
+def test_retry_only_stable_frames_on_same_record(tmp_path, movement):
+    page = RecordPage()
+    page.wait_for_timeout = lambda ms: None
+
+    def capture(path, clip):
+        RecordPage.screenshot(page, path=path, clip=clip)
+        if movement == "redirect":
+            page.url = page.url.replace("123/", "456/")
+        elif movement == "continuous" or len(page.images) == 1:
+            page.boxes[0]["y"] += 50
+
+    page.screenshot = capture
+    service = BrowserReviewService(capture_areas={"ClinVar": ["#title"]})
+    result = service._lookup_clinvar_variant(page, example(), tmp_path)
+    if movement == "once":
+        assert result.status == "found"
+        assert [clip["y"] for clip in page.images] == [100, 150]
+    else:
+        assert result.status == "partial_capture"
+        assert not list(tmp_path.glob("*.png"))
+        assert len(page.images) == (1 if movement == "redirect" else 3)

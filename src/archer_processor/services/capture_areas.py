@@ -156,9 +156,27 @@ def capture_selected(page: Any, database: str, keys: list[str], path: Path,
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".pending.png")
     try:
-        page.screenshot(path=str(temporary), clip=clip)
-        if page.url != url or checked_clip() != clip:
-            raise ValueError("Innholdet flyttet seg under opptaket. Prøv igjen.")
+        for attempt in range(3):
+            if attempt:
+                page.wait_for_timeout(750)
+                if page.url != url:
+                    raise LayoutChanged("Resultatsiden er endret.")
+                clip = checked_clip()
+                page.wait_for_timeout(300)
+                if page.url != url:
+                    raise LayoutChanged("Resultatsiden er endret.")
+                if checked_clip() != clip:
+                    continue
+            temporary.unlink(missing_ok=True)
+            page.screenshot(path=str(temporary), clip=clip)
+            if page.url != url:
+                raise LayoutChanged("Resultatsiden er endret.")
+            if checked_clip() == clip:
+                break
+            if not hasattr(page, "wait_for_timeout"):
+                raise LayoutChanged("Innholdet flyttet seg under opptaket.")
+        else:
+            raise LayoutChanged("Innholdet flyttet seg under opptaket. Prøv igjen.")
         validation = validator(temporary)
         if not validation.valid and validation.reason == "low_content" and hasattr(page, "wait_for_timeout"):
             page.wait_for_timeout(1500)
