@@ -16,6 +16,7 @@ from archer_processor.services.browser_popups import dismiss_franklin_onboarding
 from archer_processor.services.browser_review import BrowserReviewService, parse_mtbp_report
 from archer_processor.core.models import VariantRecord
 from archer_processor.services.edge_cdp import sync_edge_cdp
+from archer_processor.services.browser_sessions import _SESSION_PROBE
 
 
 def main():
@@ -24,6 +25,20 @@ def main():
     with sync_edge_cdp() as runtime:
         context = runtime.chromium.launch_persistent_context(str(profile), background=True)
         page = context.pages[0] if context.pages else context.new_page()
+        # Only the signed-in navigation has the account toggle. Test the real
+        # JavaScript in Edge, including the icon-only layout and closed dropdown.
+        for html, expected in [
+            ('<nav><a id="account-menu" href="#">Account</a><a hidden>Logout</a></nav>', True),
+            ('<nav><button id="account-menu" aria-expanded="false">●</button></nav>', True),
+            ('<nav hidden><a id="account-menu">Account</a></nav>', False),
+            ('<nav><a id="account-menu">Account</a><a href="/login">Login</a></nav>', False),
+            ('<main><button id="account-menu">Account</button></main>', False),
+        ]:
+            page.goto("data:text/html," + quote(html))
+            probe = page.evaluate(_SESSION_PROBE, timeout_ms=2000)
+            assert probe["oncokb_account"] is expected and not probe["sign_out"]
+        print("PASS: OncoKB account menu with hidden logout, signed-out and conflicting states")
+
         page.goto("data:text/html," + quote(
             "<div role='dialog'><h2>Choose sample material</h2>"
             "<button onclick='window.chosen=true'>Blood</button>"

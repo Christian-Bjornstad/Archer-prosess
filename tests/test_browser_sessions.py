@@ -384,3 +384,25 @@ def test_check_does_not_expose_credentials_from_login_exceptions(saved_login_che
     assert "synthetic-password" not in result.message
     assert "synthetic-email" not in result.message
     assert closed == [True]
+
+
+@pytest.mark.parametrize("url,menu,form,error,expected", [
+    ("https://www.oncokb.org/", True, False, False, "authenticated"),
+    ("https://www.oncokb.org/", False, False, False, "unknown"),
+    ("https://www.oncokb.org/", "yes", False, False, "unknown"),
+    ("https://www.oncokb.org/login", True, False, False, "unknown"),
+    ("https://www.oncokb.org/login", True, True, False, "login_required"),
+    ("https://www.oncokb.org/", True, False, True, "error"),
+    ("https://unrelated.example/", True, False, False, "unknown"),
+    ("http://www.oncokb.org/", True, False, False, "unknown"),
+])
+def test_oncokb_requires_same_evidence_for_manual_and_automatic_checks(
+        tmp_path, url, menu, form, error, expected):
+    from archer_processor.services.browser_sessions import BrowserSessionCheckService
+
+    review = BrowserReviewService(profile_root=tmp_path)
+    snapshot = dict(url=url, login_form=form, oncokb_account=menu, access_error=error,
+                    sign_out=False, mtbp_form=False, franklin_search=False, clinvar_page=False)
+    page = SimpleNamespace(url=url, evaluate=lambda *args, **kwargs: snapshot)
+    assert BrowserSessionCheckService(review).inspect_page("OncoKB", page).status == expected
+    assert review._session_authenticated("OncoKB", page) == (expected == "authenticated")

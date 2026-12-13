@@ -203,7 +203,24 @@ class SectionCanvas(QWidget):
         painter.end()
 
 
-class AreaPicker(QDialog):
+class ScreenDialog(QDialog):
+    """Leave room for the title bar and taskbar on small or scaled displays."""
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        screen = self.parentWidget().screen() if self.parentWidget() else self.screen()
+        if screen is None:
+            return
+        bounds = screen.availableGeometry().adjusted(8, 8, -8, -8)
+        frame = self.frameGeometry()
+        self.resize(min(self.width(), bounds.width() - max(0, frame.width() - self.width())),
+                    min(self.height(), bounds.height() - max(40, frame.height() - self.height())))
+        frame = self.frameGeometry()
+        self.move(max(bounds.left(), min(frame.left(), bounds.right() - frame.width() + 1)),
+                  max(bounds.top(), min(frame.top(), bounds.bottom() - frame.height() + 1)))
+
+
+class AreaPicker(ScreenDialog):
     def __init__(self, image: QPixmap, layout: dict, parent=None, *, capacity=MAX_AREAS):
         super().__init__(parent)
         self.setWindowTitle("Velg bildeutsnitt på eksempelsiden")
@@ -293,7 +310,7 @@ class AreaPicker(QDialog):
         self.canvas.update()
 
 
-class ImageReview(QDialog):
+class ImageReview(ScreenDialog):
     """Display one full resolution example at a time, with numbered thumbnails."""
 
     def __init__(self, database, images, parent):
@@ -394,7 +411,7 @@ class PreviewThread(QThread):
             self.error = str(exc)
 
 
-class SearchPlanDialog(QDialog):
+class SearchPlanDialog(ScreenDialog):
     def __init__(self, settings: AppSettings, variants: list[VariantRecord],
                  evidence: dict[str, list[DatabaseEvidence]], parent=None, *,
                  excluded: set[str] | None = None, selected: set[str] | None = None):
@@ -457,7 +474,7 @@ class SearchPlanDialog(QDialog):
             column.addWidget(label(title, "SectionTitle"))
             text.setReadOnly(True)
             text.setAccessibleName(title)
-            text.setMinimumHeight(105)
+            text.setMinimumHeight(72)
             column.addWidget(text, 1)
             compare.addLayout(column, 1)
         outer.addLayout(compare, 1)

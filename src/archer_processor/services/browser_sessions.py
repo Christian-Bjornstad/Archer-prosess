@@ -25,6 +25,9 @@ _SESSION_PROBE = r"""() => {
         url: location.href,
         login_form: has('input[type="password"],#password'),
         sign_out: signOut,
+        // OncoKB exposes logout only inside the signed-in account dropdown.
+        oncokb_account: has('nav #account-menu, .navbar #account-menu') &&
+            !has('nav a[href="/login"], .navbar a[href="/login"]'),
         mtbp_form: has('#variant-input'),
         franklin_search: has("input[placeholder='Enter variant, gene or select an example above']"),
         clinvar_page: [...document.querySelectorAll('h1,h2,[role="heading"]')]
@@ -188,6 +191,10 @@ class BrowserSessionCheckService:
             return BrowserSessionStatus(database, "authenticated", "Signed-in MTBP analysis form is available.")
         elif database == "Franklin" and parsed.path.startswith("/clinical-db/") and snapshot["franklin_search"]:
             return BrowserSessionStatus(database, "authenticated", "Signed-in Franklin search form is available.")
+        elif database == "OncoKB" and snapshot.get("oncokb_account") is True:
+            return BrowserSessionStatus(database, "authenticated", "Kontomenyen er synlig i OncoKB.")
         elif database in {"COSMIC", "OncoKB"} and snapshot["sign_out"]:
             return BrowserSessionStatus(database, "authenticated", f"Signed-in {database} session is visible.")
+        if database == "OncoKB":
+            return BrowserSessionStatus(database, "unknown", "Fant ikke kontomenyen i OncoKB. Kontroller innloggingen i et bredt Edge-vindu.")
         return BrowserSessionStatus(database, "unknown", "No signed-in page marker was found. Use the site's login button if access is needed.")

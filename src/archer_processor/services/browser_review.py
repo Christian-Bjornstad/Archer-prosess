@@ -137,7 +137,7 @@ class BrowserReviewService:
         provider_switch_delay_ms: int = PROVIDER_SWITCH_DELAY_MS,
         stop_requested: Callable[[], bool] | None = None,
         pause_wait: Callable[[], None] | None = None,
-        browser_background: bool = True,
+        browser_background: bool = False,
         search_preferences: dict[str, str] | None = None,
         edge_actions: dict[str, dict] | None = None,
         capture_signatures: dict[str, str] | None = None,
@@ -622,7 +622,7 @@ class BrowserReviewService:
                             self.variant_key(variant): DatabaseEvidence(
                                 "OncoKB",
                                 "login_required",
-                                "OncoKB sign-in failed. Check the saved email/password.",
+                                "OncoKB-tilgang ble ikke bekreftet. Kontroller kontomenyen i Edge.",
                                 accession=_review_query(variant),
                                 url=page.url,
                             )
@@ -4437,6 +4437,9 @@ class BrowserReviewService:
         return "login" in lowered or "signin" in lowered
 
     def _session_authenticated(self, database: str, page: Any) -> bool:
+        if database == "OncoKB":
+            from .browser_sessions import BrowserSessionCheckService
+            return BrowserSessionCheckService(self).inspect_page(database, page).status == "authenticated"
         if database == "COSMIC":
             return (
                 not self._login_required(database, page.url)
@@ -4454,7 +4457,13 @@ class BrowserReviewService:
         return not self._login_required(database, page.url)
 
     def _try_saved_login(self, database: str, page: Any) -> bool:
-        if self._session_authenticated(database, page):
+        if database == "OncoKB":
+            from .browser_sessions import BrowserSessionCheckService
+            checker = BrowserSessionCheckService(self, settle_timeout_ms=5000)
+            state = checker._settle_page(database, page).status
+            if state != "login_required":
+                return state == "authenticated"
+        elif self._session_authenticated(database, page):
             return True
         if database == "Franklin" and self._wait_for_franklin_auth_or_form(page):
             return True
@@ -4493,6 +4502,8 @@ class BrowserReviewService:
                 )
                 if reject_cookies.count() == 1 and reject_cookies.is_visible():
                     reject_cookies.click()
+            if database == "OncoKB" and checker.inspect_page(database, page).status != "login_required":
+                return False
             page.locator(email_selector).fill(email)
             page.locator(password_selector).fill(password)
             if database == "COSMIC":
@@ -4509,13 +4520,16 @@ class BrowserReviewService:
             )
             if database == "MTBP" and "/analyse" not in page.url:
                 self._goto_with_retries(page, self.login_url("MTBP"))
+            if database == "OncoKB":
+                return checker._settle_page(database, page, after_login=True).status == "authenticated"
             page.wait_for_timeout(750)
             return self._session_authenticated(database, page)
         except Exception:
             # SPA navigation can detach the sign-in button after the server has
-            # already accepted the login. Trust the resulting authenticated URL
-            # instead of reporting a false login failure and skipping all queries.
+            # already accepted the login. Check the provider again.
             try:
+                if database == "OncoKB":
+                    return checker._settle_page(database, page, after_login=True).status == "authenticated"
                 return self._session_authenticated(database, page)
             except Exception:
                 return False

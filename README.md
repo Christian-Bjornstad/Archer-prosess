@@ -34,7 +34,7 @@ wheel-filen for versjonen du skal bruke:
 
 ```powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .\archer_prosess-0.2.0.dev5-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install .\archer_prosess-0.2.0.dev6-py3-none-any.whl
 .\.venv\Scripts\vpm-tolkning.exe
 ```
 
@@ -78,8 +78,11 @@ analyse kan gjenåpnes fra den behandlede Excel-filen.
 ## Kilder og resultater
 
 Appen søker i MTBP, Franklin, ClinVar, OncoKB og COSMIC. Nettlesersøk bruker
-appens egne Edge-profiler. Manuell innlogging åpnes synlig; automatiserte
-vinduer kan kjøre minimert.
+appens egne Edge-profiler. Edge åpnes synlig som standard. Velg **Innstillinger → Avansert**
+for å starte automatiske oppslag minimert. Velg dette på nytt ved oppgradering fra dev5.
+Manuell innlogging og bilderedigering åpnes synlig.
+
+Se [oppdaterings- og testplan for dev6](docs/testplan-dev6.md).
 
 Treffstatus og lagringsstatus vises hver for seg. Hvis Excel-filen er låst,
 kan et mottatt resultat fortsatt vises i appen. Lukk filen og bruk

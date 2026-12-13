@@ -354,3 +354,21 @@ def test_review_middle_frame_and_require_retest_for_shared_change(qt_app, monkey
     dialog.save()
     assert warnings and "ClinVar" in warnings[0]
     dialog.reject()
+
+
+def test_example_dialogs_fit_reduced_work_area(qt_app, monkeypatch):
+    from types import SimpleNamespace
+    from PyQt6.QtCore import QRect
+    from PyQt6.QtWidgets import QWidget
+    from archer_processor.gui.widgets.search_plan import SearchPlanDialog
+
+    parent = QWidget()
+    desktop = QRect(0, 0, 1152, 565)
+    monkeypatch.setattr(parent, "screen", lambda: SimpleNamespace(availableGeometry=lambda: desktop))
+    dialog = SearchPlanDialog(AppSettings(capture_areas=AREAS), [variant()], {}, parent)
+    dialog.move(-2000, 540)
+    dialog.show()
+    qt_app.processEvents()
+    assert desktop.contains(dialog.frameGeometry())
+    assert dialog.save_button.isVisible() and dialog.test_button.isVisible()
+    dialog.reject()

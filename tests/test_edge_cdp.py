@@ -193,7 +193,8 @@ def test_wait_for_url_accepts_predicate():
     Page().wait_for_url(lambda url: url.endswith("/result"), timeout=1_000)
 
 
-def test_launch_requests_dynamic_port_and_connects_to_announced_port(tmp_path, monkeypatch):
+@pytest.mark.parametrize("background", [True, False])
+def test_launch_requests_dynamic_port_and_connects_to_announced_port(tmp_path, monkeypatch, background):
     from archer_processor.services import edge_cdp
 
     launches = []
@@ -249,10 +250,12 @@ def test_launch_requests_dynamic_port_and_connects_to_announced_port(tmp_path, m
     context = EdgeCdpContext.launch(
         tmp_path / "profile",
         viewport={"width": 1440, "height": 1000},
-        accept_downloads=True,
+        accept_downloads=True, background=background,
     )
 
     arguments = launches[0]
+    assert ("--start-minimized" in arguments) == background
+    assert [a for a in arguments if a.startswith("--window-position")] == ["--window-position=24,24"]
     assert "--remote-debugging-port=0" in arguments
     assert not any("--remote-allow-origins" in str(a) for a in arguments)
     assert "--remote-debugging-address=127.0.0.1" in arguments

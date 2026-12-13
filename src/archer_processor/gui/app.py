@@ -2316,14 +2316,14 @@ class MainWindow(QMainWindow):
         self.mtbp_timeout_spin.setSuffix(" min")
         self.mtbp_timeout_spin.setValue(self.settings.mtbp_timeout_minutes)
         self.browser_background_check = QCheckBox(
-            "Hold automatiserte Edge-vinduer minimert"
+            "Start automatiske Edge-oppslag minimert"
         )
         self.browser_background_check.setChecked(self.settings.browser_background)
         self.browser_background_check.stateChanged.connect(
             self._update_evidence_summary
         )
         self.browser_background_check.setToolTip(
-            "Recommended while you work in other programs. Sign-in windows still open visibly when requested."
+            "Manuell innlogging og bilderedigering åpnes alltid synlig."
         )
         safety_grid.addWidget(QLabel("MTBP krefttype"), 0, 0)
         safety_grid.addWidget(self.mtbp_cancer_type_edit, 0, 1)

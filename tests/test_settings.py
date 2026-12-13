@@ -9,8 +9,16 @@ from openpyxl import Workbook
 import pytest
 
 
-def test_automated_edge_runs_minimized_by_default():
-    assert AppSettings().browser_background is True
+def test_edge_visible_by_default_and_legacy_setting_requires_new_opt_in(tmp_path, monkeypatch):
+    config = tmp_path / "config.json"
+    monkeypatch.setattr(AppSettings, "config_path", classmethod(lambda cls: config))
+    assert AppSettings().browser_background is False
+    config.write_text(json.dumps({"browser_background": True, "mtbp_timeout_minutes": 23}))
+    settings = AppSettings.load()
+    assert not settings.browser_background and settings.mtbp_timeout_minutes == 23
+    settings.browser_background = True
+    settings.save(update_credentials=False)
+    assert AppSettings.load().browser_background is True
 
 
 def test_who_driver_gene_file_accepts_excel_and_rejects_missing_file(tmp_path):

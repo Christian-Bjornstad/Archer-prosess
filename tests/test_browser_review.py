@@ -1026,7 +1026,7 @@ def test_oncokb_unresolved_transcript_mismatch_requires_manual_review(
     assert len(evidence.raw["query_attempts"]) == 2
 
 
-def test_oncokb_login_accepts_successful_redirect_after_click_error(tmp_path):
+def test_oncokb_login_confirms_account_after_click_error(tmp_path):
     service = BrowserReviewService(
         profile_root=tmp_path,
         oncokb_email="researcher@example.org",
@@ -1051,6 +1051,11 @@ def test_oncokb_login_accepts_successful_redirect_after_click_error(tmp_path):
 
     class Page:
         url = "https://www.oncokb.org/login"
+
+        def evaluate(self, script, *, timeout_ms):
+            return dict(url=self.url, login_form=self.url.endswith("/login"), sign_out=False,
+                        oncokb_account=self.url.endswith(".org/"), mtbp_form=False,
+                        franklin_search=False, clinvar_page=False, access_error=False)
 
         def locator(self, selector):
             return Locator(self)

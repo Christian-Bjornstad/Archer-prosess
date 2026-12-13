@@ -208,6 +208,8 @@ class EdgeCdpContext:
             "--remote-debugging-address=127.0.0.1",
             f"--user-data-dir={profile_directory.resolve()}",
             f"--window-size={int(viewport['width'])},{int(viewport['height'])}",
+            # Override off-screen coordinates remembered by older VPM profiles.
+            "--window-position=24,24",
             "--no-first-run",
             "--no-default-browser-check",
             "--new-window",
@@ -219,7 +221,6 @@ class EdgeCdpContext:
         if background:
             arguments[1:1] = [
                 "--start-minimized",
-                "--window-position=-32000,-32000",
                 "--disable-background-timer-throttling",
                 "--disable-backgrounding-occluded-windows",
                 "--disable-renderer-backgrounding",

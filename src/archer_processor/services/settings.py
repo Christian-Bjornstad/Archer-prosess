@@ -34,7 +34,7 @@ class AppSettings:
     database_workers: int = 1
     browser_delay_seconds: int = 3
     browser_delay_max_seconds: int = 8
-    browser_background: bool = True
+    browser_background: bool = False
     browser_profile_root: str = ""
     mtbp_timeout_minutes: int = 20
     search_included_only: bool = True
@@ -131,6 +131,9 @@ class AppSettings:
                     data[name] = expected
                     warnings.append(f"Ugyldig innstilling '{name}': standardverdien er brukt. Kontroller Innstillinger.")
             settings = cls(**{key: value for key, value in data.items() if key in persisted_fields})
+            # Prior versions wrote True even when the user never opted in.
+            if data.get("edge_window_policy") != "visible-by-default":
+                settings.browser_background = False
             if not valid_signatures(settings.capture_signatures, settings.capture_areas):
                 settings.capture_signatures = {}
                 settings.capture_areas = {}
@@ -232,6 +235,7 @@ class AppSettings:
         path = self.config_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         data = asdict(self)
+        data["edge_window_policy"] = "visible-by-default"
         for item in fields(self):
             if item.metadata.get("persist") is False:
                 data.pop(item.name, None)
