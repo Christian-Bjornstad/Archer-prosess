@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import re
 from dataclasses import replace
 from pathlib import Path
 
-from PyQt6.QtCore import QRectF, QSignalBlocker, QThread, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
+from PyQt6.QtCore import QSize, QRectF, QSignalBlocker, QThread, Qt, pyqtSignal
+from PyQt6.QtGui import QIcon, QColor, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox,
     QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
@@ -292,6 +293,78 @@ class AreaPicker(QDialog):
         self.canvas.update()
 
 
+class ImageReview(QDialog):
+    """Display one full resolution example at a time, with numbered thumbnails."""
+
+    def __init__(self, database, images, parent):
+        super().__init__(parent)
+        self.setWindowTitle(f"{database} · Testbilder")
+        self.resize(930, 680)
+        layout = QVBoxLayout(self)
+        strip = QHBoxLayout()
+        layout.addLayout(strip)
+        self.images = images
+        self.buttons = []
+        for i, data in enumerate(images):
+            image = QPixmap()
+            if not image.loadFromData(data, "PNG"):
+                raise ValueError("Testbildet kunne ikke vises.")
+            button = QPushButton(f"{i + 1}")
+            button.setAccessibleName(f"Bilde {i + 1}")
+            button.setCheckable(True)
+            button.setIconSize(QSize(100, 58))
+            button.setIcon(QIcon(image.scaled(button.iconSize(), Qt.AspectRatioMode.KeepAspectRatio,
+                                              Qt.TransformationMode.SmoothTransformation)))
+            button.clicked.connect(lambda _, n=i: self.select(n))
+            self.buttons.append(button)
+            strip.addWidget(button)
+        strip.addStretch()
+        self.scroll = QScrollArea()
+        self.scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image = QLabel()
+        self.scroll.setWidget(self.image)
+        layout.addWidget(self.scroll, 1)
+        row = QHBoxLayout()
+        self.info = QLabel()
+        row.addWidget(self.info, 1)
+        self.zoom = QCheckBox("100 %")
+        self.zoom.toggled.connect(self.render_image)
+        row.addWidget(self.zoom)
+        edit = QPushButton("Endre i Edge…")
+        edit.clicked.connect(self.accept)
+        row.addWidget(edit)
+        close = QPushButton("Tilbake")
+        close.clicked.connect(self.reject)
+        close.setDefault(True)
+        row.addWidget(close)
+        layout.addLayout(row)
+        self.select(0)
+
+    def select(self, index):
+        self.index = index
+        for n, button in enumerate(self.buttons):
+            button.setChecked(n == index)
+        self.full = QPixmap()
+        self.full.loadFromData(self.images[index], "PNG")
+        self.info.setText(f"Bilde {index+1} av {len(self.images)} · {self.full.width()} × {self.full.height()}")
+        self.render_image()
+        self.scroll.verticalScrollBar().setValue(0)
+        self.scroll.horizontalScrollBar().setValue(0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "full"):
+            self.render_image()
+
+    def render_image(self):
+        image = self.full
+        width = max(1, self.scroll.width() - 25)
+        if not self.zoom.isChecked() and image.width() > width:
+            image = image.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation)
+        self.image.setPixmap(image)
+        self.image.resize(image.size())
+
+
 class PreviewThread(QThread):
     def __init__(self, profile: Path, database: str, parent, mode="preview"):
         super().__init__(parent)
@@ -304,6 +377,7 @@ class PreviewThread(QThread):
         self.database = database
         self.error = ""
         self.result = None
+        self.images = []
         self.cancelled = False
 
     def run(self):
@@ -314,7 +388,8 @@ class PreviewThread(QThread):
             else:
                 self.result = example_session(self.profile, self.database, self.areas, self.signatures,
                                               self.options, self.index, self.isInterruptionRequested,
-                                              test=self.mode == "test")
+                                              test=self.mode == "test",
+                                              on_preview=lambda i, data: self.images.append(data))
         except Exception as exc:
             self.error = str(exc)
 
@@ -327,6 +402,9 @@ class SearchPlanDialog(QDialog):
         self.setWindowTitle("Søk og skjermbilder")
         self.resize(890, 586)
         self.settings = settings
+        self.tested = {}
+        self.images = []
+        self.image_key = None
         self.evidence = evidence
         self.excluded = excluded or set()
         self.selected = selected
@@ -427,6 +505,9 @@ class SearchPlanDialog(QDialog):
         self.steps_btn.clicked.connect(self.edit_steps)
         controls.addWidget(self.steps_btn)
         controls.addWidget(self.clear_steps)
+        self.review_btn = QPushButton("Vis testbilder…")
+        self.review_btn.clicked.connect(self.review_images)
+        controls.addWidget(self.review_btn)
         controls.addWidget(self.test_button)
         outer.addWidget(frame)
         actions = QHBoxLayout()
@@ -440,6 +521,7 @@ class SearchPlanDialog(QDialog):
         actions.addWidget(self.import_btn)
         actions.addWidget(self.export_btn)
         actions.addStretch()
+        actions.addWidget(QLabel(f"Felles · v{settings.setup_revision}" if settings.setup_folder else "Personlig"))
         cancel = QPushButton("Lukk")
         cancel.clicked.connect(self.reject)
         actions.addWidget(cancel)
@@ -534,10 +616,35 @@ class SearchPlanDialog(QDialog):
         self.show_slot()
         self.refresh()
 
+    def image_settings(self, db, original=False):
+        source = self.settings if original else self
+        areas = source.capture_areas if original else self.areas
+        signatures = source.capture_signatures if original else self.signatures
+        actions = source.edge_actions if original else self.actions
+        return (db, [(areas[k][:], signatures.get(k)) for k in area_slots(db) if k in areas],
+                deepcopy(actions.get(db, {})))
+
+    def review_images(self):
+        if not self.images or self.image_key != self.image_settings(self.database.currentText()):
+            return
+        try:
+            review = ImageReview(self.database.currentText(), self.images, self)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Testbilder", str(exc))
+            return
+        edit = review.exec()
+        self.slot_choice.setCurrentIndex(review.index)
+        review.deleteLater()
+        if edit:
+            self.start_preview("record")
+
     def show_slot(self):
         db = self.database.currentText()
         groups = areas_for(self.areas, db)
         i = self.slot_choice.currentIndex()
+        if self.image_key != self.image_settings(db):
+            self.images = []
+        self.review_btn.setVisible(bool(self.images))
         self.remove_area.setEnabled(0 <= i < len(groups))
         options = self.actions.get(db, {})
         steps = options.get("steps", {}).get(str(i + 1), [])
@@ -727,7 +834,7 @@ class SearchPlanDialog(QDialog):
         for control in (self.database, self.variant, self.choice, self.next_choice, self.reset_button,
                         self.reset_area, self.slot_choice, self.remove_area, self.save_button,
                         self.import_btn, self.export_btn, self.reject_box, self.preview_button,
-                        self.test_button, self.clear_steps, self.steps_btn):
+                        self.test_button, self.review_btn, self.clear_steps, self.steps_btn):
             control.setEnabled(not busy)
         self.pick_button.setText("Avbryt" if busy else "Rediger i Edge…")
         if not busy:
@@ -743,6 +850,10 @@ class SearchPlanDialog(QDialog):
             return
         db = self.database.currentText()
         profile = self.settings.browser_profile_root_path / db.lower()
+        self.images = []
+        self.review_btn.hide()
+        if mode == "test":
+            self.tested.pop(db, None)
         self.worker = PreviewThread(profile, db, self, mode)
         self.worker.finished.connect(self.show_preview)
         self.capture_info.setText("Tester i Edge …" if mode == "test" else "Velg i Edge …")
@@ -756,11 +867,22 @@ class SearchPlanDialog(QDialog):
         if worker.error == "Avbrutt" or worker.cancelled:
             return
         if worker.error:
+            failed = re.match(r"Bilde (\d+) ·", worker.error)
+            if failed and 1 <= int(failed[1]) <= len(areas_for(self.areas, worker.database)):
+                self.slot_choice.setCurrentIndex(int(failed[1]) - 1)
+                self.capture_info.setText(f"Bilde {failed[1]} · Sjekk utsnitt")
             QMessageBox.warning(self, "Edge", worker.error)
             return
         if worker.mode == "test":
             count = worker.result
+            if len(worker.images) == count:
+                self.images = worker.images
+                self.image_key = self.image_settings(worker.database)
+                self.tested[worker.database] = self.image_key
+                self.review_btn.setVisible(bool(self.images))
             self.capture_info.setText(f"Test OK · {count} av {count} bilder" if count else "Eksempelsiden åpnet")
+            if self.images:
+                self.review_images()
             return
         if worker.mode == "record":
             db = worker.database
@@ -802,6 +924,23 @@ class SearchPlanDialog(QDialog):
         super().reject()
 
     def save(self):
+        if self.settings.setup_folder:
+            changes = []
+            for db in EXAMPLES:
+                current = self.image_settings(db)
+                if current == self.image_settings(db, original=True):
+                    continue
+                if (current[1] or current[2]) and self.tested.get(db) != current:
+                    self.database.setCurrentText(db)
+                    QMessageBox.information(self, "Test oppsett", f"Test {db} før du deler endringene.")
+                    return
+                changes.append(f"{db} · {len(current[1])} egne bilder" if current[1] else f"{db} · standardbilder")
+            if self.preferences != self.settings.search_preferences:
+                changes.append("Endret søkerekkefølge")
+            if changes and QMessageBox.question(self, "Lagre for alle", "\n".join(changes) +
+                    "\n\nLagre som ny felles versjon?", defaultButton=QMessageBox.StandardButton.No
+                    ) != QMessageBox.StandardButton.Yes:
+                return
         candidate = replace(self.settings, search_preferences=self.preferences, capture_areas=self.areas,
                             capture_signatures=self.signatures, edge_actions=self.actions)
         try:

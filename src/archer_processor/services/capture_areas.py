@@ -22,7 +22,7 @@ EXAMPLES = {
 # No user-provided selector or script ever reaches Edge. Only compare keys
 # against the list produced by this same fixed script on each result page.
 _KEY = re.compile(r"(?:#|(?:div|section|article|aside|table|header|main|figure|h[1-4])\.)[A-Za-z][A-Za-z0-9_-]{1,79}")
-SECTIONS_JS = r"""() => {
+SECTIONS_JS = r"""(readRecord = true) => {
   const root = document.documentElement;
   const boxes = [];
   const token = /^[a-z][a-z0-9_-]{1,79}$/i;
@@ -45,7 +45,9 @@ SECTIONS_JS = r"""() => {
       boxes.push({key, kind, x:r.x, y:r.y, width:r.width, height:r.height});
     }
   }
-  return {width:root.scrollWidth, height:root.scrollHeight, boxes};
+  const record = readRecord && location.hostname === "www.ncbi.nlm.nih.gov"
+    ? document.body.innerText.match(/\bVariation ID\s*:?\s*(\d+)\b/i)?.[1] : null;
+  return {width:root.scrollWidth, height:root.scrollHeight, boxes, record};
 }"""
 
 
@@ -113,7 +115,7 @@ def read_sections(page: Any) -> dict:
         key = box["key"]
         counts[key] = counts.get(key, 0) + 1
     return {
-        "width": layout["width"], "height": layout["height"],
+        "width": layout["width"], "height": layout["height"], "record": layout.get("record"),
         "boxes": {b["key"]: b for b in layout["boxes"]
                   if counts[b["key"]] == 1 and _KEY.fullmatch(b["key"])},
     }
@@ -143,7 +145,13 @@ def capture_selected(page: Any, database: str, keys: list[str], path: Path,
     check_record_url(database, url)
 
     def checked_clip():
+        if page.url != url:
+            raise LayoutChanged("Resultatsiden er endret.")
         layout = read_sections(page)
+        if database == "ClinVar" and layout.get("record"):
+            expected = urlsplit(url).path.rstrip("/").split("/")[-1]
+            if expected.isdecimal() and layout["record"] != expected:
+                raise LayoutChanged("ClinVar viser en annen variant enn adressen.")
         try:
             box = area_clip(layout, keys)
         except ValueError as exc:
@@ -156,38 +164,29 @@ def capture_selected(page: Any, database: str, keys: list[str], path: Path,
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".pending.png")
     try:
+        delay = 750
         for attempt in range(3):
             if attempt:
-                page.wait_for_timeout(750)
-                if page.url != url:
-                    raise LayoutChanged("Resultatsiden er endret.")
+                page.wait_for_timeout(delay)
                 clip = checked_clip()
                 page.wait_for_timeout(300)
-                if page.url != url:
-                    raise LayoutChanged("Resultatsiden er endret.")
                 if checked_clip() != clip:
                     continue
             temporary.unlink(missing_ok=True)
             page.screenshot(path=str(temporary), clip=clip)
-            if page.url != url:
-                raise LayoutChanged("Resultatsiden er endret.")
-            if checked_clip() == clip:
+            if checked_clip() != clip:
+                if not hasattr(page, "wait_for_timeout"):
+                    raise LayoutChanged("Innholdet flyttet seg under opptaket.")
+                delay = 750
+                continue
+            validation = validator(temporary)
+            if validation.valid:
                 break
-            if not hasattr(page, "wait_for_timeout"):
-                raise LayoutChanged("Innholdet flyttet seg under opptaket.")
+            if validation.reason != "low_content" or attempt == 2 or not hasattr(page, "wait_for_timeout"):
+                raise IncompleteCaptureError(validation)
+            delay = 1500
         else:
             raise LayoutChanged("Innholdet flyttet seg under opptaket. Prøv igjen.")
-        validation = validator(temporary)
-        if not validation.valid and validation.reason == "low_content" and hasattr(page, "wait_for_timeout"):
-            page.wait_for_timeout(1500)
-            if page.url != url or checked_clip() != clip:
-                raise LayoutChanged("Siden flyttet seg før nytt opptak.")
-            page.screenshot(path=str(temporary), clip=clip)
-            if page.url != url or checked_clip() != clip:
-                raise LayoutChanged("Siden flyttet seg under nytt opptak.")
-            validation = validator(temporary)
-        if not validation.valid:
-            raise IncompleteCaptureError(validation)
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -257,7 +256,7 @@ def prepare_example(page, database, cancelled, *, editing=False, reject=False):
             break
         page.wait_for_timeout(400)
     else:
-        raise ValueError("Fant ikke resultatet. Kontroller tilgang og innlogging i Edge.")
+        raise ValueError(f"{database} · Eksempelsiden ble ikke klar. Kontroller siden i Edge.")
     check_record_url(database, page.url)
     if database == "Franklin":
         from .browser_review import BrowserReviewService
@@ -280,4 +279,4 @@ def prepare_example(page, database, cancelled, *, editing=False, reject=False):
         dismiss_known_overlays(page)
     page.evaluate("window.scrollTo(0,0)")
     page.wait_for_timeout(600)
-    return expected_url
+    return page.url

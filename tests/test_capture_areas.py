@@ -277,3 +277,36 @@ def test_retry_only_stable_frames_on_same_record(tmp_path, movement):
         assert result.status == "partial_capture"
         assert not list(tmp_path.glob("*.png"))
         assert len(page.images) == (1 if movement == "redirect" else 3)
+
+
+def test_same_url_wrong_clinvar_record_preserves_original(tmp_path):
+    from archer_processor.services.capture_areas import capture_selected, LayoutChanged
+    from archer_processor.services.capture_validation import validate_capture
+    page = RecordPage()
+    page.evaluate = lambda script: dict(width=1400, height=1000, boxes=page.boxes,
+                                        record="456" if page.images else "123")
+    target = tmp_path / "frame.png"
+    target.write_bytes(b"original")
+    with pytest.raises(LayoutChanged, match="annen variant"):
+        capture_selected(page, "ClinVar", ["#title"], target, validate_capture)
+    assert target.read_bytes() == b"original"
+    assert not list(tmp_path.glob("*.pending.png"))
+
+
+def test_low_content_then_layout_shift(tmp_path):
+    from archer_processor.services.capture_areas import capture_selected
+    from archer_processor.services.capture_validation import validate_capture
+    page = RecordPage()
+    def capture(path, clip):
+        if not page.images:
+            page.images.append(clip)
+            Image.new("RGB", (600,300), "white").save(path)
+        else:
+            RecordPage.screenshot(page, path=path, clip=clip)
+    def wait(ms):
+        if ms == 1500:
+            page.boxes[0]["y"] += 80
+    page.wait_for_timeout = wait
+    page.screenshot = capture
+    capture_selected(page, "ClinVar", ["#title"], tmp_path / "frame.png", validate_capture)
+    assert [box["y"] for box in page.images] == [100,180]

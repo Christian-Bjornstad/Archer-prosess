@@ -57,6 +57,8 @@ def main(preview=None):
         assert page.evaluate("document.querySelector('details').open")
         select(page, "#variant")
         select(page, "#result")
+        button(page, "clear")
+        button(page, "undo")
         if preview:
             page.screenshot(path=str(preview))
         button(page, "next")

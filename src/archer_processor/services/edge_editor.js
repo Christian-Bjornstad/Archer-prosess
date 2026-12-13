@@ -53,7 +53,20 @@
   const size = make(body,"div",rowStyle);
   const larger = button(size,"larger","Større felt",()=>resize(1));
   const smaller = button(size,"smaller","Mindre felt",()=>resize(-1));
-  button(size,"clear","Fjern valg",()=>{keys=[]; switchMode(false);});
+  const history = [];
+  function remember() {
+    history.push(keys.slice());
+    if (history.length > 30) history.shift();
+  }
+  const undo = button(size,"undo","Angre",()=>{
+    if (!history.length) return;
+    keys=history.pop(); clicks=[]; cursor=0;
+    switchMode(false);
+  });
+  button(size,"clear","Fjern valg",()=>{
+    if (keys.length) remember();
+    keys=[]; clicks=[]; cursor=0; switchMode(false);
+  });
   const next = button(body,"next","+ Neste bilde",()=>{
     refresh();
     if (!save.disabled && config.more) finish({command:"next",keys,steps,reject});
@@ -80,7 +93,7 @@
   let cached, lastRead = 0;
   function boxes(forHover=false) {
     if (forHover && cached && performance.now()-lastRead < 120) return cached;
-    const raw = sections().boxes, seen = new Set(), unique = new Map();
+    const raw = sections(false).boxes, seen = new Set(), unique = new Map();
     for (const b of raw) {
       if (seen.has(b.key)) unique.delete(b.key);
       else unique.set(b.key,b);
@@ -121,15 +134,17 @@
       ok = width>=200 && width<=3000 && height>=80 && height<=4400 && a.y<=b.y;
       info.textContent = a.y>b.y ? "Velg øverste boks først." :
         ok ? Math.round(width)+" × "+Math.round(height)+(parts.length===1 ? " · Velg ev. sluttboks." : "") :
-        "Utsnittet er for lite eller for stort.";
+        width<200 || height<80 ? "For lite · velg Større felt eller en sluttboks." : "For stort · velg Mindre felt.";
     }
+    mark.style.borderColor = ok ? "#148055" : "#bf5313";
     if (stepMode) info.textContent = "Klikk på en fane eller et felt som kan åpnes eller lukkes.";
     next.disabled = save.disabled = busy || !ok;
     next.style.opacity = save.disabled ? "0.45":"1";
     save.style.opacity = save.disabled ? "0.45":"1";
+    undo.disabled = !history.length;
     larger.disabled = cursor+1>=clicks.length || !keys.length;
     smaller.disabled = cursor===0 || !keys.length;
-    for (const b of [smaller,larger]) b.style.opacity = b.disabled ? ".42":"1";
+    for (const b of [smaller,larger,undo]) b.style.opacity = b.disabled ? ".42":"1";
   }
   function switchMode(mode) {
     stepMode = mode;
@@ -144,6 +159,7 @@
     refresh();
   }
   function resize(delta) {
+    remember();
     cursor+=delta;
     keys[keys.length-1]=clicks[cursor].key;
     if (keys.length===2 && keys[0]===keys[1]) keys.pop();
@@ -167,7 +183,8 @@
     if (busy || location.href!==url) return;
     if (!stepMode) {
       clicks=targets(e); cursor=0;
-      if (!clicks.length) { info.textContent="Fant ingen entydig boks her.";return; }
+      if (!clicks.length) { refresh(); info.textContent="Fant ingen entydig boks her.";return; }
+      remember();
       const key=clicks[0].key;
       keys = keys.length===1 && keys[0]!==key ? [keys[0],key]:[key];
       refresh();

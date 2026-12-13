@@ -64,3 +64,22 @@ def test_source_dialog_thread_never_receives_patient_variants(qt_app,monkeypatch
     assert all(label.text()=="Innlogget" for label in w.session_status_labels.values())
     assert not w.evidence
     w.close()
+
+
+def test_single_source_preserves_other_results(qt_app, monkeypatch):
+    from archer_processor.gui.widgets import source_check as ui
+    calls = []
+    def check(review, access, db, on_access):
+        calls.append(db)
+        return "Innlogget", "Treff", "1 bilde OK"
+    monkeypatch.setattr(ui, "check_source", check)
+    dialog = ui.SourceCheckDialog(["Franklin", "OncoKB"], SimpleNamespace(), None)
+    dialog.set_result(0, ("Innlogget", "Treff", "18 bilder OK"))
+    dialog.table.setCurrentCell(1, 0)
+    dialog.retry_btn.click()
+    assert dialog.worker.wait(2000)
+    qt_app.processEvents()
+    assert calls == ["OncoKB"]
+    assert dialog.table.item(0, 3).text() == "18 bilder OK"
+    assert dialog.table.item(1, 3).text() == "1 bilde OK"
+    dialog.reject()

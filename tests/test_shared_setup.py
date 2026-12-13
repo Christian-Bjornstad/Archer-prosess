@@ -58,7 +58,13 @@ def test_local_history(tmp_path):
     assert restore(updated, s.setup_revision).search_preferences == s.search_preferences
 
 
-def test_gui_create_switch_join_and_offline_fallback(qt_app, tmp_path):
+def test_gui_create_switch_join_and_offline_fallback(qt_app, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+    confirmations = []
+    def approve(parent, title, text, **kwargs):
+        confirmations.append(text)
+        return QMessageBox.StandardButton.Yes
+    monkeypatch.setattr(QMessageBox, "question", approve)
     from archer_processor.gui.app import MainWindow
     from archer_processor.gui.widgets.search_plan import SearchPlanDialog
 
@@ -72,6 +78,7 @@ def test_gui_create_switch_join_and_offline_fallback(qt_app, tmp_path):
     assert d.save_button.text()=="Lagre for alle"
     d.choice.setCurrentIndex(d.choice.findData("protein"))
     d.save()
+    assert "Endret søkerekkefølge" in confirmations[0]
     w.settings = d.settings
     w.setup_folder_edit.setText(str(second))
     assert w._save_settings()

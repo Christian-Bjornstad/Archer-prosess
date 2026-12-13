@@ -151,9 +151,10 @@ def _check_image(page, database, url, keys, signature, number):
     with TemporaryDirectory(prefix="vpm-example-") as directory:
         target = Path(directory) / f"test-{number}.png"
         capture_selected(page, database, keys, target, validate_capture, signature)
+        return target.read_bytes()
 
 
-def example_session(profile, database, areas, signatures, options, index, cancelled, *, test=False, through=None):
+def example_session(profile, database, areas, signatures, options, index, cancelled, *, test=False, through=None, on_preview=None):
     """Record one frame or exercise the complete pipeline without patient data."""
     from .capture_areas import (areas_for, prepare_example, read_sections, structure_signature,
                                 valid_areas, area_clip)
@@ -188,7 +189,9 @@ def example_session(profile, database, areas, signatures, options, index, cancel
                         if test:
                             if reject:
                                 reject_optional(page, database)
-                            _check_image(page, database, url, keys, signatures.get(slots[i], ""), i+1)
+                            png = _check_image(page, database, url, keys, signatures.get(slots[i], ""), i+1)
+                            if on_preview and not cancelled():
+                                on_preview(i, png)
                     except (RuntimeError, ValueError) as exc:
                         raise LayoutChanged(f"Bilde {i + 1} · {exc}") from exc
                 if test:

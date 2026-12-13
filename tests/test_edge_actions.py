@@ -111,7 +111,7 @@ def wait_editor(qt_app, dialog):
 def test_edit_multiple_in_one_session_test_save_reopen(qt_app, monkeypatch):
     from archer_processor.gui.widgets import search_plan as ui
     calls = []
-    def fake(profile, db, areas, signatures, options, index, cancelled, *, test):
+    def fake(profile, db, areas, signatures, options, index, cancelled, *, test, on_preview):
         calls.append((db, test, index))
         if test:
             assert areas == AREAS and options == ACTIONS[db]
@@ -309,4 +309,48 @@ def test_step_button_exercises_current_edits(qt_app):
     qt_app.processEvents()
     assert calls == [([["open","Variant"]],0)]
     assert dialog.message.text() == "OK"
+    dialog.reject()
+
+
+def test_review_middle_frame_and_require_retest_for_shared_change(qt_app, monkeypatch, tmp_path):
+    from io import BytesIO
+    from PIL import Image
+    from archer_processor.gui.widgets import search_plan as ui
+
+    images = []
+    for w in (430, 500, 620):
+        stream = BytesIO()
+        Image.new("RGB", (w, 200), "yellow").save(stream, "PNG")
+        images.append(stream.getvalue())
+
+    def fake(*args, on_preview, **kwargs):
+        for i, data in enumerate(images):
+            on_preview(i, data)
+        return len(images)
+
+    def inspect(review):
+        review.show()
+        qt_app.processEvents()
+        review.buttons[1].click()
+        review.zoom.click()
+        assert review.image.pixmap().width() == 500
+        review.hide()
+        return 0
+
+    monkeypatch.setattr(ui, "example_session", fake)
+    monkeypatch.setattr(ui.ImageReview, "exec", inspect)
+    dialog = ui.SearchPlanDialog(AppSettings(setup_folder=str(tmp_path), capture_areas=AREAS), [variant()], {})
+    dialog.slot_choice.setCurrentIndex(2)
+    dialog.apply_area(["#third"])
+    dialog.test_button.click()
+    wait_editor(qt_app, dialog)
+    assert dialog.slot_choice.currentIndex() == 1 and dialog.images == images
+    assert dialog.tested["ClinVar"] == dialog.image_settings("ClinVar")
+    dialog.apply_area(["#changed"])
+    assert not dialog.images and dialog.review_btn.isHidden()
+    assert dialog.areas == {"ClinVar":["#first"], "ClinVar:2":["#changed"], "ClinVar:3":["#third"]}
+    warnings = []
+    monkeypatch.setattr(ui.QMessageBox, "information", lambda *args: warnings.append(args[-1]))
+    dialog.save()
+    assert warnings and "ClinVar" in warnings[0]
     dialog.reject()

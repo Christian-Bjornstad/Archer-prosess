@@ -47,4 +47,5 @@ def check_source(review, access, db, *, on_access=None):
             return label, status, hint
         paths = [row.get("path") for row in item.raw.get("screenshots", [])] or [item.raw.get("screenshot")]
         ok = all(path and validate_capture(Path(path)).valid for path in paths)
-        return label, "Treff", f"{len(paths)} OK" if ok else "Sjekk bilde"
+        count = "1 bilde OK" if len(paths) == 1 else f"{len(paths)} bilder OK"
+        return label, "Treff", count if ok else "Sjekk bilde"

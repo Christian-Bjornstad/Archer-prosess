@@ -49,7 +49,10 @@ du skriver i navnefeltet blir delt med alle som bruker mappen.
 
 ## Test alle kilder
 
-Velg **Test alle kilder → Start test**. VPM kontrollerer tilgangen i Edge.
+Velg **Test alle kilder → Start test**. For å prøve én kilde, marker raden og
+velg **Test valgt kilde**. De andre radene beholder resultatene. «18 bilder OK»
+betyr at 18 bildefiler fra ett eksempeloppslag besto bildekontrollen.
+VPM kontrollerer tilgangen i Edge.
 Ved bekreftet tilgang gjør VPM et eksempeloppslag og kontrollerer bildene
 i ClinVar, Franklin, OncoKB og COSMIC. Testen bruker faste eksempler med
 TP53 og BRAF. Ingen rader fra den åpne analysen brukes. Midlertidige
@@ -142,13 +145,22 @@ Oppslag i appen går via Edge uten nye database-API-er.
 3. Velg **Utsnitt**. Klikk på en boks, eller først på den øverste og så på
    den nederste boksen. Alt innenfor den grønne rammen kommer med.
    **Større felt** og **Mindre felt** bytter mellom overlappende bokser.
+   **Angre** går ett utsnittsvalg tilbake på dette bildet. En oransje ramme
+   betyr at området må justeres før det kan brukes.
 4. Velg **+ Neste bilde** for flere utsnitt på samme side. VPM bruker
    trinnene i rekkefølge. En fane som åpnes før første bilde blir stående
    til den endres. Du kan velge opptil fem bilder. **Bruk** sender valgene
    til VPM. **Avbryt** forkaster hele den pågående redigeringen i Edge.
 5. **Test oppsett** åpner eksempelet på nytt, utfører trinnene og prøver
-   bildene. Testbildene slettes. Se etter feil og bruk **Lagre valg**.
-   Ved fellesoppsett heter knappen **Lagre for alle**. Valgene brukes ved neste uferdige oppslag.
+   bildene. Etter en vellykket test med egne utsnitt vises bildene i VPM.
+   Klikk på nummeret, velg **100 %** for full størrelse og **Endre i Edge**
+   for å justere det valgte bildet. **Tilbake** beholder valget i VPM.
+   **Vis testbilder** åpner bildene igjen frem til du endrer oppsettet eller
+   bytter kilde. Bildene beholdes bare i minnet etter testen.
+   Test hele serien på nytt etter endringer. Velg **Lagre valg**.
+   Ved fellesoppsett heter knappen **Lagre for alle**. Endrede egne utsnitt,
+   trinn og aktive valg for informasjonskapsler må testes i samme vindu før
+   deling. Bekreft endringene for å lagre en ny versjon. Valgene brukes ved neste uferdige oppslag.
    Kontroller første vedlegg. Et godkjent testbilde bekrefter ikke at
    alt relevant innhold er med på alle variantsider.
 
