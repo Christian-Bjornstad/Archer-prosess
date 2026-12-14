@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .capture_areas import EXAMPLES, LayoutChanged, area_slots, check_record_url
+from .capture_areas import CLINVAR_DEFAULT, EXAMPLES, LayoutChanged, area_slots, check_record_url
 
 _ACTIONS = Path(__file__).with_name("edge_controls.js").read_text(encoding="utf-8")
 MAX_STEPS = 6
@@ -162,6 +162,8 @@ def example_session(profile, database, areas, signatures, options, index, cancel
 
     slots = area_slots(database)
     groups = areas_for(areas, database)
+    if test and database == "ClinVar" and not groups:
+        groups = [list(CLINVAR_DEFAULT)]
     steps = dict(options.get("steps", {}))
     reject = options.get("reject", False)
     if not (0 <= index < len(slots)) or index > len(groups):

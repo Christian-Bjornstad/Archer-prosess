@@ -25,6 +25,38 @@ _KEY = re.compile(r"(?:#|(?:div|section|article|aside|table|header|main|figure|h
 SECTIONS_JS = r"""(readRecord = true) => {
   const root = document.documentElement;
   const boxes = [];
+  const obstacles = [];
+  const clinvar = location.hostname === "www.ncbi.nlm.nih.gov" &&
+                  location.pathname.startsWith("/clinvar/variation/");
+  if (clinvar) {
+    // Keep the source text intact, including long HGVS names in narrow windows.
+    const title = document.querySelector('main div.functions-container > h2.blue-box');
+    if (title && !document.getElementById('vpm-clinvar-wrap')) {
+      const style = document.createElement('style');
+      style.id = 'vpm-clinvar-wrap';
+      style.textContent = `main div.functions-container > h2.blue-box {
+        white-space: normal !important; overflow-wrap: anywhere !important;
+        height: auto !important; max-height: none !important;
+      }`;
+      document.head.append(style);
+    }
+    if (readRecord) {
+      // The floating table of contents can slide over the right edge when
+      // Chromium temporarily switches to full-document capture.
+      const toc = document.querySelector('main > #sidetoc');
+      if (toc) toc.style.setProperty('visibility', 'hidden', 'important');
+      for (const node of document.querySelectorAll('dialog,[role=dialog],[aria-modal=true],div,aside,header,iframe,section')) {
+        const css = getComputedStyle(node);
+        if (!node.matches('dialog[open],[role=dialog],[aria-modal=true]') &&
+            !['fixed','sticky'].includes(css.position)) continue;
+        const r = node.getBoundingClientRect();
+        if (r.width >= 80 && r.height >= 24 && css.visibility === 'visible' && css.opacity !== '0')
+          obstacles.push(r.toJSON());
+      }
+      if (title && (title.scrollWidth > title.clientWidth + 1 || title.scrollHeight > title.clientHeight + 1))
+        obstacles.push(title.getBoundingClientRect().toJSON());
+    }
+  }
   const token = /^[a-z][a-z0-9_-]{1,79}$/i;
   for (const node of document.querySelectorAll('div,section,article,aside,table,header,main,figure,h1,h2,h3,h4')) {
     if (node.closest('nav,footer,[role=dialog],[hidden],[aria-hidden=true]')) continue;
@@ -47,10 +79,11 @@ SECTIONS_JS = r"""(readRecord = true) => {
   }
   const record = readRecord && location.hostname === "www.ncbi.nlm.nih.gov"
     ? document.body.innerText.match(/\bVariation ID\s*:?\s*(\d+)\b/i)?.[1] : null;
-  return {width:root.scrollWidth, height:root.scrollHeight, boxes, record};
+  return {width:root.scrollWidth, height:root.scrollHeight, boxes, record, obstacles};
 }"""
 
 
+CLINVAR_DEFAULT = ("div.functions-container", "#germline-somatic-info")
 MAX_AREAS = 5
 
 
@@ -115,6 +148,7 @@ def read_sections(page: Any) -> dict:
         key = box["key"]
         counts[key] = counts.get(key, 0) + 1
     return {
+        "obstacles": layout.get("obstacles", []),
         "width": layout["width"], "height": layout["height"], "record": layout.get("record"),
         "boxes": {b["key"]: b for b in layout["boxes"]
                   if counts[b["key"]] == 1 and _KEY.fullmatch(b["key"])},
@@ -158,6 +192,11 @@ def capture_selected(page: Any, database: str, keys: list[str], path: Path,
             raise LayoutChanged(str(exc)) from exc
         if signature and structure_signature(layout, keys) != signature:
             raise LayoutChanged("Oppbygningen av utsnittet er endret. Kontroller boksene på nytt.")
+        if database == "ClinVar":
+            for other in layout["obstacles"]:
+                if (other["x"] < box["x"] + box["width"] and box["x"] < other["x"] + other["width"]
+                        and other["y"] < box["y"] + box["height"] and box["y"] < other["y"] + other["height"]):
+                    return None
         return box
 
     clip = checked_clip()
@@ -169,6 +208,11 @@ def capture_selected(page: Any, database: str, keys: list[str], path: Path,
             if attempt:
                 page.wait_for_timeout(delay)
                 clip = checked_clip()
+            if clip is None:
+                if attempt == 2 or not hasattr(page, "wait_for_timeout"):
+                    raise LayoutChanged("ClinVar-utsnittet er dekket eller navnet er avkortet. Kontroller i Edge.")
+                continue
+            if attempt:
                 page.wait_for_timeout(300)
                 if checked_clip() != clip:
                     continue
@@ -289,6 +333,8 @@ def prepare_example(page, database, cancelled, *, editing=False, reject=False, o
         reject_optional(page, database)
     elif not editing:
         dismiss_known_overlays(page)
+    if database == "ClinVar" and editing:
+        page.evaluate(f"() => ({SECTIONS_JS})(false)")
     page.evaluate("window.scrollTo(0,0)")
     page.wait_for_timeout(600)
     return page.url

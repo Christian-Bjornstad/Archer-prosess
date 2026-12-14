@@ -359,3 +359,45 @@ def test_clinvar_example_waits_in_same_tab_for_manual_check(outcome):
             run()
     assert page.visits == 1
     assert states == ([True, False] if outcome in ("resume", "wrong_record") else [True])
+
+
+@pytest.mark.parametrize("overlay_y, expected", [(0, "found"), (510, "partial_capture")])
+def test_clinvar_dialog_over_selected_area_is_rejected(tmp_path, overlay_y, expected):
+    class Page(RecordPage):
+        def evaluate(self, script):
+            return {**super().evaluate(script), "obstacles": [area("#dialog", 50, overlay_y, 400, 90)]}
+
+    page = Page()
+    service = BrowserReviewService(capture_areas={"ClinVar": ["#title", "section.summary"]})
+    result = service._lookup_clinvar_variant(page, example(), tmp_path)
+    assert result.status == expected
+    if expected == "partial_capture":
+        assert not page.images
+        assert not list(tmp_path.rglob("*.png"))
+
+
+def test_clinvar_popup_during_capture_discards_first_image(tmp_path):
+    class Page(RecordPage):
+        popup = False
+
+        def evaluate(self, script):
+            obstacles = [area("#dialog", 50, 125)] if self.popup else []
+            return {**super().evaluate(script), "obstacles": obstacles}
+
+        def screenshot(self, **kwargs):
+            super().screenshot(**kwargs)
+            if len(self.images) == 1:
+                self.popup = True
+                Path(kwargs["path"]).write_bytes(b"obscured")
+
+        def wait_for_timeout(self, ms):
+            self.popup = False
+
+    page = Page()
+    service = BrowserReviewService(capture_areas={"ClinVar": ["#title", "section.summary"]})
+    result = service._lookup_clinvar_variant(page, example(), tmp_path)
+    assert result.status == "found"
+    assert len(page.images) == 2
+    assert not list(tmp_path.rglob("*.pending.png"))
+    with Image.open(result.raw["screenshot"]) as image:
+        image.verify()

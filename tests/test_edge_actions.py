@@ -122,6 +122,8 @@ def test_edit_multiple_in_one_session_test_save_reopen(qt_app, monkeypatch):
     monkeypatch.setattr(ui, "example_session", fake)
     settings = AppSettings(clinvar_api_key="", franklin_email="test", franklin_password="test-only")
     dialog = ui.SearchPlanDialog(settings, [variant()], {})
+    assert not dialog.test_button.isHidden()
+    assert dialog.slot_choice.currentIndex() == 0
     dialog.pick_button.click()
     wait_editor(qt_app, dialog)
     assert dialog.slot_choice.currentIndex() == 1 and dialog.save_button.isEnabled()
@@ -210,6 +212,13 @@ def test_live_batch_uses_one_navigation_and_tests_both_images(monkeypatch, tmp_p
     batch = engine.example_session(tmp_path,"ClinVar",{},{},{},0,lambda:False)
     assert [frame[0] for frame in batch] == [["#first"],["#second"]]
     assert len(visits) == 1 and checked == [1,2]
+
+    defaults = {}
+    frames = []
+    monkeypatch.setattr(engine, "_check_image", lambda *args: frames.append(args[3]))
+    assert engine.example_session(tmp_path, "ClinVar", defaults, {}, {}, 0, lambda: False, test=True) == 1
+    assert frames == [["div.functions-container", "#germline-somatic-info"]]
+    assert not defaults
 
 
 def test_cancelled_editor_never_updates_existing_choice(qt_app, monkeypatch):

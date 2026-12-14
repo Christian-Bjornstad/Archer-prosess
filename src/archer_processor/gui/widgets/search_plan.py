@@ -673,7 +673,7 @@ class SearchPlanDialog(ScreenDialog):
         self.steps_info.setText(text if len(text) <= 50 else f"{len(steps)} trinn · {text[:34]}…")
         self.steps_btn.setVisible(0 <= i < len(groups))
         self.clear_steps.setVisible(bool(steps))
-        self.test_button.setVisible(bool(groups or options.get("reject")))
+        self.test_button.setVisible(db == "ClinVar" or bool(groups or options.get("reject")))
         self.capture_info.setToolTip("")
         self.preview_button.setVisible(db in EXAMPLES and not options.get("steps"))
         self.preview_button.setToolTip("Velg bokser på et stillbilde fra Edge.")

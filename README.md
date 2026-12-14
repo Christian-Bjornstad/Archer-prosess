@@ -13,14 +13,14 @@ Excel-vedlegg i én arbeidsflyt. Archer-eksporter fra v6 og v7 støttes.
 Appen er et tolkningsverktøy. Funn, variantidentitet, referanselister og rapporter
 må kontrolleres av kvalifisert personell før klinisk bruk.
 
-- [Hurtigguide for testversjonen med PDF og nettleserversjon](docs/brukerguide/README.md)
+- [Hurtigguide for VPM med PDF og nettleserversjon](docs/brukerguide/README.md)
 - [Felles databaseoppsett, trinn og kildetest](docs/sokevalg.md)
 - [Redigerbare artefakt- og WHO-lister](reference_lists/README.md)
 - [Lagring, innlogging og feilsøking](docs/drift.md)
 
 ## Krav og installasjon
 
-Denne grenen er en testversjon. Prøv den i et eget testmiljø med syntetiske data.
+Kontroller versjon 0.2.0 før bruk i et eget testmiljø med syntetiske data.
 Innstillinger og Edge-profiler tilhører Windows-brukeren og deles mellom installasjoner.
 Velg en egen rapportmappe for testen. Bruk kopier hvis du tester gjenåpning.
 
@@ -34,7 +34,7 @@ wheel-filen for versjonen du skal bruke:
 
 ```powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .\archer_prosess-0.2.0.dev9-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install .\archer_prosess-0.2.0-py3-none-any.whl
 .\.venv\Scripts\vpm-tolkning.exe
 ```
 

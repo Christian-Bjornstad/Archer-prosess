@@ -1726,8 +1726,27 @@ def test_clinvar_capture_is_cropped_to_title_and_classification_summary(tmp_path
                 "Germline\nClassification\nPathogenic\nSomatic\nNo data submitted",
             )
 
+        shots = 0
+
+        def evaluate(self, script):
+            boxes = []
+            for key in ("div.functions-container", "#germline-somatic-info"):
+                selector = "main " + key if key.startswith("div") else key
+                box = self.locator(selector).bounding_box()
+                if not self.shots:
+                    box["y"] -= 120  # NIH banner arrives during the first screenshot.
+                boxes.append(dict(box, key=key))
+            return dict(width=1440, height=1000, boxes=boxes, record="12345")
+
+        def wait_for_timeout(self, ms):
+            pass
+
         def screenshot(self, **kwargs):
+            self.shots += 1
             self.capture = kwargs
+            image = Image.new("RGB", (1000, 410), "white")
+            image.paste("black", (0, 0, 100, 40))
+            image.save(kwargs["path"])
 
     page = Page()
 
@@ -1738,6 +1757,8 @@ def test_clinvar_capture_is_cropped_to_title_and_classification_summary(tmp_path
     assert evidence.status == "found"
     assert evidence.clinical_significance == "Pathogenic"
     assert evidence.raw["screenshots"][0]["label"] == "Classification summary"
+    assert page.shots == 2
+    assert Path(evidence.raw["screenshot"]).exists()
     assert page.capture["clip"] == {
         "x": 100,
         "y": 200,

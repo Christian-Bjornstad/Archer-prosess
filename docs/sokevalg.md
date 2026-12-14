@@ -133,6 +133,18 @@ eller skript. Se [NCBIs veiledning om søk i ClinVar](https://www.ncbi.nlm.nih.g
 og [Microsofts beskrivelse av Edge DevTools Protocol](https://learn.microsoft.com/en-us/microsoft-edge/devtools/protocol/).
 Oppslag i appen går via Edge uten nye database-API-er.
 
+## Kontrollere standardbildet i ClinVar
+
+Velg **ClinVar → Test oppsett**. Hvis det er lagret egne bilder, prøver VPM
+dem i stedet. Velg **Standardutsnitt** for å prøve standardbildet igjen.
+Lagre bare hvis du vil beholde endringen.
+
+Se etter hele variantnavnet og begge radene **Germline** og **Somatic** i
+eksempelet med Variation ID 12374. Meldingen **NIH Websites Are Changing**
+kan stå over navnet. VPM følger feltene og prøver opptil tre ganger på samme
+side hvis innholdet flytter seg. Hvis en dialog fortsatt dekker utsnittet,
+kontroller siden i Edge og kjør testen på nytt.
+
 ## Redigere bilder direkte i Edge
 
 1. Sjekk innloggingen. Velg ClinVar, OncoKB, Franklin eller COSMIC og trykk

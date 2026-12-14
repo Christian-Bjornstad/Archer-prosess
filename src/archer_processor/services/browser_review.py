@@ -19,7 +19,7 @@ from archer_processor.core.highlights import is_automatic_database_skip
 from archer_processor.core.models import DatabaseEvidence, VariantRecord
 from archer_processor.core.variant_key_guard import validate_variant_keys
 from archer_processor.services.capture_areas import (
-    LayoutChanged, area_slots, areas_for, capture_selected, valid_areas, valid_signatures,
+    CLINVAR_DEFAULT, LayoutChanged, area_slots, areas_for, capture_selected, valid_areas, valid_signatures,
 )
 from archer_processor.services.search_options import preference_key, valid_preferences
 from archer_processor.services.genomic_notation import format_mtbp_grch37
@@ -1642,33 +1642,17 @@ class BrowserReviewService:
         summary = page.locator("#germline-somatic-info")
         title.wait_for(state="visible", timeout=self.navigation_timeout_ms)
         summary.wait_for(state="visible", timeout=self.navigation_timeout_ms)
-        title_box = title.bounding_box()
-        summary_box = summary.bounding_box()
-        if title_box is None or summary_box is None:
-            raise RuntimeError("ClinVar classification summary was not visible.")
-        left = min(title_box["x"], summary_box["x"])
-        top = min(title_box["y"], summary_box["y"])
-        right = max(
-            title_box["x"] + title_box["width"],
-            summary_box["x"] + summary_box["width"],
-        )
-        bottom = max(
-            title_box["y"] + title_box["height"],
-            summary_box["y"] + summary_box["height"],
-        )
-        screenshot_path = self._screenshot_path(
-            artifact_directory, "ClinVar", variant
-        )
-        page.screenshot(
-            path=str(screenshot_path),
-            clip={
-                "x": max(0, left),
-                "y": max(0, top),
-                "width": right - left,
-                "height": bottom - top,
-            },
-        )
+        from uuid import uuid4
+
+        if api_evidence.url and page.url != api_evidence.url:
+            raise LayoutChanged("ClinVar byttet variant før opptaket.")
         summary_text = " ".join(summary.inner_text().split())
+        base = self._screenshot_path(artifact_directory, "ClinVar", variant)
+        screenshot_path = base.with_name(f"{base.stem}-{uuid4().hex}.png")
+        capture_selected(
+            page, "ClinVar", list(CLINVAR_DEFAULT),
+            screenshot_path, self.capture_validator,
+        )
         evidence = DatabaseEvidence(
             database="ClinVar",
             status="found",
