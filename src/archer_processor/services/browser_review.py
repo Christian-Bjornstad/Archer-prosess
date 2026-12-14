@@ -49,6 +49,13 @@ from archer_processor.services.variant_identity import (
 )
 
 
+CLINVAR_PROMPT = "ClinVar · Fullfør reCAPTCHA i Edge innen fem minutter"
+
+
+class _ClinVarCheck(Exception):
+    """Manual browser verification is required before reading any results."""
+
+
 class _ClinVarRenderingTimeout(TimeoutError):
     def __init__(self, diagnostics: dict[str, object]) -> None:
         super().__init__("ClinVar did not finish rendering the website result.")
@@ -1290,7 +1297,7 @@ class BrowserReviewService:
                         )
                     try:
                         results[key] = self._lookup_clinvar_variant(
-                            page, variant, artifact_directory
+                            page, variant, artifact_directory, progress=progress
                         )
                     except Exception as exc:
                         results[key] = DatabaseEvidence(
@@ -1302,6 +1309,13 @@ class BrowserReviewService:
                             raw={"failure_stage": "website lookup"},
                         )
                     self._publish_variant_result(variant, results[key])
+                    if results[key].status == "verification_required":
+                        if progress:
+                            progress("ClinVar · Bekreftelse mangler. Start ventende søk senere.")
+                        for remaining in variants[index:]:
+                            results.setdefault(self.variant_key(remaining), DatabaseEvidence(
+                                "ClinVar", "deferred", "Venter på bekreftelse i Edge."))
+                        break
                     if index < len(variants):
                         self._wait_between_queries(page, "ClinVar", progress=progress)
             finally:
@@ -1316,11 +1330,17 @@ class BrowserReviewService:
         page: Any,
         variant: VariantRecord,
         artifact_directory: Path,
+        *, progress: Callable[[str], None] | None = None,
     ) -> DatabaseEvidence:
         attempts: list[str] = []
         rejected: list[dict[str, str]] = []
         try:
-            result = self._resolve_clinvar_queries(page, variant, artifact_directory, attempts, rejected)
+            result = self._resolve_clinvar_queries(page, variant, artifact_directory, attempts, rejected, progress)
+        except _ClinVarCheck:
+            result = DatabaseEvidence(
+                "ClinVar", "verification_required", "Fullfør reCAPTCHA i Edge ved neste søk.",
+                raw={"failure_stage": "browser_verification"},
+            )
         except LayoutChanged as exc:
             result = DatabaseEvidence("ClinVar", "layout_changed", str(exc), url=page.url,
                                       raw={"layout_warning": str(exc)})
@@ -1336,8 +1356,43 @@ class BrowserReviewService:
 
     def _resolve_clinvar_queries(
         self, page: Any, variant: VariantRecord, artifact_directory: Path,
-        attempts: list[str], rejected: list[dict[str, str]],
+        attempts: list[str], rejected: list[dict[str, str]], progress=None,
     ) -> DatabaseEvidence:
+        retried = False
+
+        def read_result(target, query):
+            nonlocal retried
+            try:
+                return self._wait_for_clinvar_result(page)
+            except _ClinVarCheck:
+                if retried:
+                    raise
+            if progress:
+                progress(CLINVAR_PROMPT)
+            try:
+                page.show_for_verification()
+                deadline = time.monotonic() + 300
+                while page.requires_recaptcha():
+                    self._check_cancelled()
+                    if time.monotonic() >= deadline:
+                        raise _ClinVarCheck
+                    page.wait_for_timeout(500)
+                self._check_cancelled()
+            except _ClinVarCheck:
+                raise
+            except Exception as exc:
+                # A closed tab during verification must not trigger automatic reloads.
+                raise _ClinVarCheck from exc
+            # Only replay our own original request, never a challenge redirect.
+            retried = True
+            if progress:
+                progress("ClinVar · Prøver samme oppslag på nytt")
+            if "?term=" in target:
+                attempts.append(query)
+            page.goto(target, wait_until="domcontentloaded", timeout=self.navigation_timeout_ms)
+            self._apply_cookie_rule(page, "ClinVar")
+            return self._wait_for_clinvar_result(page)
+
         rejected_records: set[str] = set()
         ambiguous_url = ""
         for query in self.query_plan("ClinVar", variant):
@@ -1354,7 +1409,7 @@ class BrowserReviewService:
             )
             self._apply_cookie_rule(page, "ClinVar")
             try:
-                body_text, links = self._wait_for_clinvar_result(page)
+                body_text, links = read_result(query_url, query)
             except TimeoutError as exc:
                 return DatabaseEvidence(
                     "ClinVar", "error", str(exc),
@@ -1387,7 +1442,7 @@ class BrowserReviewService:
                     timeout=self.navigation_timeout_ms,
                 )
                 try:
-                    body_text, _ = self._wait_for_clinvar_result(page)
+                    body_text, _ = read_result(candidates[0], query)
                 except TimeoutError as exc:
                     return DatabaseEvidence(
                         "ClinVar", "error", str(exc),
@@ -1466,6 +1521,9 @@ class BrowserReviewService:
         """Read a completed search or record before deciding identity or absence."""
         for poll in range(max(1, self.navigation_timeout_ms // 250) + 1):
             self._check_cancelled()
+            check = getattr(page, "requires_recaptcha", None)
+            if check and check():
+                raise _ClinVarCheck
             body_text = page.locator("body").inner_text(
                 timeout=self.navigation_timeout_ms
             )

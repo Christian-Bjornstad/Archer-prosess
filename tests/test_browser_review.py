@@ -1859,7 +1859,7 @@ def test_clinvar_search_uses_browser_without_database_api(tmp_path, monkeypatch)
     monkeypatch.setattr(
         service,
         "_lookup_clinvar_variant",
-        lambda page, candidate, directory: DatabaseEvidence(
+        lambda page, candidate, directory, **kwargs: DatabaseEvidence(
             "ClinVar", "found", "website result"
         ),
         raising=False,

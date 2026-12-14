@@ -542,6 +542,20 @@ class EdgeCdpPage:
             time.sleep(0.05)
         raise EdgeCdpTimeout(f"Edge did not finish navigating to {url}.")
 
+    def requires_recaptcha(self) -> bool:
+        return self.evaluate("/recaptcha/i.test(document.title)", timeout_ms=2000) is True
+
+    def show_for_verification(self) -> None:
+        try:
+            window = self._connection.call("Browser.getWindowForTarget", {"targetId": self.target_id})
+            if window["bounds"].get("windowState") == "minimized":
+                self._connection.call("Browser.setWindowBounds", {
+                    "windowId": window["windowId"], "bounds": {"windowState": "normal"},
+                })
+        except (EdgeCdpError, EdgeCdpTimeout, KeyError):
+            pass  # Some managed windows only support activating the tab.
+        self.bring_to_front()
+
     def bring_to_front(self) -> None:
         self._connection.call("Page.bringToFront")
 

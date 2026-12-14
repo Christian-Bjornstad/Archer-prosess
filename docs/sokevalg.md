@@ -243,3 +243,12 @@ Avklar bruk av eksterne kilder lokalt. Start med eksemplene i søkevinduet.
 - Velg HGVSc først bare for DUP. Sammenlign plan og siste oppslag for begge variantgruppene. Sjekk innlogging, variant, referanse og bilder i hver kilde som brukes.
 - Prøv et egendefinert bilde, tilbakestill og kontroller neste uferdige oppslag. Kontroller at et feiltreff eller manglende bilde ikke presenteres som komplett.
 - Kontroller pasientvedlegg, lagring ved låst Excel-fil, stopp og gjenopptak. Testversjonen må vurderes lokalt før bruk i ordinær drift.
+
+## Bekreftelse ved ClinVar-søk
+
+Når VPM kjenner igjen reCAPTCHA i sidetittelen, vises en melding i
+**Kilder og søk**. Fullfør kontrollen i samme Edge-fane innen fem minutter.
+VPM prøver den opprinnelige forespørselen én gang til for varianten.
+En ny kontroll ved samme oppslag eller utløpt ventetid gir **Bekreftelse kreves**.
+Resten av ClinVar-køen utsettes. Andre kilder kan fortsette på samme pasient.
+Start ventende søk igjen for å fortsette med uferdige oppslag.

@@ -156,3 +156,23 @@ def test_cancellation_retains_completed_variant_and_clears_checkpoint_callback(
     stopped = False
     service.search_variants(requested[:1], ["OncoKB"], tmp_path / "next-run")
     assert len(checkpoints) == 1
+
+
+def test_unresolved_clinvar_check_preserves_previous_and_defers_rest(tmp_path, monkeypatch):
+    from archer_processor.services.lookup_run import LookupRun
+
+    calls = []
+
+    def lookup(page, variant, directory, **kwargs):
+        calls.append(variant.sample)
+        return DatabaseEvidence("ClinVar", "found" if len(calls) == 1 else "verification_required", "")
+
+    service, context = isolated_service(tmp_path, monkeypatch, lookup)
+    service.lookup_run = LookupRun()
+    rows = variants()
+    rows.append(replace(rows[0], source_row=3, sample="OTHER"))
+    results = service.lookup_run.search(service, "ClinVar", rows, tmp_path, {}, lambda msg: None, {})
+    assert [results[service.variant_key(v)].status for v in rows] == [
+        "found", "verification_required", "deferred"]
+    assert len(calls) == 2 and context.closed
+    assert service.lookup_run.paused == {"ClinVar"}

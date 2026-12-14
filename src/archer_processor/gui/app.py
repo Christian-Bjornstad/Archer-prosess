@@ -62,6 +62,7 @@ from archer_processor.reports import (
 from archer_processor.reports.who_genes import load_who_driver_genes
 from archer_processor.services.artifact_catalog import load_artifact_rules
 from archer_processor.services.credentials import CredentialStoreError
+from archer_processor.services.browser_review import CLINVAR_PROMPT
 from archer_processor.services import (
     AppSettings,
     BROWSER_DATABASES,
@@ -1873,6 +1874,10 @@ class MainWindow(QMainWindow):
             sources.addWidget(tile, 1)
         layout.addLayout(sources)
         layout.addWidget(self.session_check_summary)
+        self.clinvar_prompt = QLabel(CLINVAR_PROMPT)
+        self.clinvar_prompt.setObjectName("FieldLabel")
+        self.clinvar_prompt.hide()
+        layout.addWidget(self.clinvar_prompt)
 
         scope = QHBoxLayout()
         self.selection_status = QLabel()
@@ -4136,6 +4141,8 @@ class MainWindow(QMainWindow):
         self._set_ready()
 
     def _activity_received(self, activity: RunActivity) -> None:
+        if activity.database == "ClinVar":
+            self.clinvar_prompt.setVisible(activity.message == CLINVAR_PROMPT)
         self._log(activity.message or activity.action)
 
     def _update_evidence_summary(self) -> None:
@@ -4342,6 +4349,7 @@ class MainWindow(QMainWindow):
             self.database_scroll.verticalScrollBar().setValue(0)
 
     def _set_ready(self) -> None:
+        self.clinvar_prompt.hide()
         self.progress_timer.stop()
         for db, checkbox in self.db_checks.items():
             checkbox.setText(db)

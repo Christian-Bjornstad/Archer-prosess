@@ -138,6 +138,7 @@ def attempt_text(item: DatabaseEvidence | None) -> str:
     status = {"found": "Treff", "not_found": "Ingen treff", "partial_capture": "Ufullstendig bilde",
               "identity_mismatch": "Variantavvik", "layout_changed": "Sjekk nettsiden",
               "login_required": "Logg inn", "manual_review": "Manuell vurdering",
+              "verification_required": "Bekreftelse kreves", "deferred": "Utsatt",
               "timeout": "Tidsavbrudd", "error": "Feil"}.get(item.status, item.status)
     lines.extend(["", status, item.summary])
     return "\n".join(lines).strip()
