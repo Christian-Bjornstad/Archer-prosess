@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "archer-prosess"
-version = "0.2.0.dev6"
+version = "0.2.0.dev7"
 description = "Clinical desktop workstation for somatic VPM variant interpretation"
 readme = "README.md"
 license = "GPL-3.0-only"

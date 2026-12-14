@@ -193,7 +193,7 @@ def capture_selected(page: Any, database: str, keys: list[str], path: Path,
 
 
 def preview_sections(
-    profile: Path, database: str, cancelled: Callable[[], bool] = lambda: False, *, reject=False,
+    profile: Path, database: str, cancelled: Callable[[], bool] = lambda: False, *, reject=False, on_check=None,
 ) -> tuple[bytes, dict]:
     """Retrieve only a fixed example. Never open a URL from a saved result."""
     from .edge_cdp import sync_edge_cdp
@@ -204,7 +204,7 @@ def preview_sections(
             viewport={"width": 1440, "height": 1000},
         )
         page = context.new_page()
-        expected_url = prepare_example(page, database, cancelled, reject=reject)
+        expected_url = prepare_example(page, database, cancelled, reject=reject, on_check=on_check)
         layout = read_sections(page)
         # Keep the preview in memory and bound its size even on very long pages.
         layout["width"] = min(layout["width"], 2400)
@@ -221,7 +221,7 @@ def preview_sections(
         return image, layout
 
 
-def prepare_example(page, database, cancelled, *, editing=False, reject=False):
+def prepare_example(page, database, cancelled, *, editing=False, reject=False, on_check=None):
     """The same fixed example and view for live editing and test playback."""
     from .edge_actions import reject_optional
 
@@ -248,10 +248,25 @@ def prepare_example(page, database, cancelled, *, editing=False, reject=False):
         section = service._cosmic_section(page, "Samples")
         section.locator("input[type='search']").fill("lymphoid")
         page.wait_for_timeout(1200)
-    # Allow staff to complete a browser check in the visible Edge window.
-    for _ in range(225):
+    # Keep the same tab open. A verification page can quote the requested VCV.
+    polls, checks = 225, 750
+    waiting = False
+    while polls:
         if cancelled():
             raise InterruptedError("Avbrutt")
+        if database == "ClinVar":
+            checking = page.evaluate("/recaptcha/i.test(document.title)") is True
+            if checking != waiting:
+                waiting = checking
+                if on_check:
+                    on_check(waiting)
+            if checking:
+                if not checks:
+                    raise ValueError("ClinVar · reCAPTCHA ble ikke fullført i Edge innen fem minutter.")
+                checks -= 1
+                page.wait_for_timeout(400)
+                continue
+        polls -= 1
         if re.search(ready, page.locator("body").inner_text(timeout=2000), re.I):
             break
         page.wait_for_timeout(400)

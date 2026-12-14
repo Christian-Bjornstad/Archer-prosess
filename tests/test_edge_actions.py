@@ -111,8 +111,10 @@ def wait_editor(qt_app, dialog):
 def test_edit_multiple_in_one_session_test_save_reopen(qt_app, monkeypatch):
     from archer_processor.gui.widgets import search_plan as ui
     calls = []
-    def fake(profile, db, areas, signatures, options, index, cancelled, *, test, on_preview):
+    def fake(profile, db, areas, signatures, options, index, cancelled, *, test, on_preview, on_check):
         calls.append((db, test, index))
+        on_check(True)
+        on_check(False)
         if test:
             assert areas == AREAS and options == ACTIONS[db]
             return 2

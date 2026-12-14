@@ -154,7 +154,7 @@ def _check_image(page, database, url, keys, signature, number):
         return target.read_bytes()
 
 
-def example_session(profile, database, areas, signatures, options, index, cancelled, *, test=False, through=None, on_preview=None):
+def example_session(profile, database, areas, signatures, options, index, cancelled, *, test=False, through=None, on_preview=None, on_check=None):
     """Record one frame or exercise the complete pipeline without patient data."""
     from .capture_areas import (areas_for, prepare_example, read_sections, structure_signature,
                                 valid_areas, area_clip)
@@ -176,7 +176,7 @@ def example_session(profile, database, areas, signatures, options, index, cancel
         reload_page = True
         while not cancelled():
             if reload_page:
-                url = prepare_example(page, database, cancelled, editing=not test, reject=reject)
+                url = prepare_example(page, database, cancelled, editing=not test, reject=reject, on_check=on_check)
                 for i, keys in enumerate(groups if test else groups[:index]):
                     if cancelled():
                         raise InterruptedError("Avbrutt")

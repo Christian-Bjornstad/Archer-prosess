@@ -35,6 +35,18 @@
   const modes = make(body,"div",rowStyle);
   const areaButton = button(modes,"area","Utsnitt",()=>switchMode(false));
   const stepButton = button(modes,"step","Fane eller felt",()=>switchMode(true));
+  let paused = false;
+  const pause = button(modes,"pause","Pause",()=>{
+    if (busy) return;
+    paused = !paused;
+    pause.textContent = paused ? "Fortsett" : "Pause";
+    pause.setAttribute("aria-pressed",String(paused));
+    areaButton.disabled = stepButton.disabled = cookie.disabled = paused;
+    cached = null;
+    clicks = [];
+    cursor = 0;
+    switchMode(stepMode);
+  });
   const cookie = button(body,"cookie","Avvis valgfrie informasjonskapsler",async ()=>{
     if (busy) return;
     busy = true;
@@ -138,7 +150,12 @@
     }
     mark.style.borderColor = ok ? "#148055" : "#bf5313";
     if (stepMode) info.textContent = "Klikk på en fane eller et felt som kan åpnes eller lukkes.";
-    next.disabled = save.disabled = busy || !ok;
+    pause.disabled = busy;
+    if (paused) {
+      paint(mark,null);
+      info.textContent = "Klikk på nettsiden uten opptak. Velg Fortsett når du er klar.";
+    }
+    next.disabled = save.disabled = paused || busy || !ok;
     next.style.opacity = save.disabled ? "0.45":"1";
     save.style.opacity = save.disabled ? "0.45":"1";
     undo.disabled = !history.length;
@@ -154,7 +171,7 @@
       b.style.borderColor = active ? "#087ea4":"#c6dae1";
       b.setAttribute("aria-pressed", String(active));
     }
-    size.style.display = mode ? "none":"flex";
+    size.style.display = paused || mode ? "none":"flex";
     hover.style.display="none";
     refresh();
   }
@@ -169,7 +186,7 @@
   on("mousemove",e=>{
     cancelAnimationFrame(frame);
     frame=requestAnimationFrame(()=>{
-      if (e.target===host || busy || ac.signal.aborted) return paint(hover,null);
+      if (paused || e.target===host || busy || ac.signal.aborted) return paint(hover,null);
       if (!stepMode) return paint(hover,targets(e,true)[0]);
       const el = e.target.closest("summary,button,[role=tab]");
       paint(hover,el && control(url,"identify",el) ? el.getBoundingClientRect() : null);
@@ -178,7 +195,7 @@
   on("scroll",()=>{paint(hover,null);cancelAnimationFrame(frame);frame=requestAnimationFrame(refresh);});
   on("resize",refresh);
   on("click",async e=>{
-    if (e.target===host || (busy && !e.isTrusted)) return;
+    if (paused || e.target===host || (busy && !e.isTrusted)) return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (busy || location.href!==url) return;
     if (!stepMode) {

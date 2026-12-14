@@ -164,6 +164,14 @@ Oppslag i appen går via Edge uten nye database-API-er.
    Kontroller første vedlegg. Et godkjent testbilde bekrefter ikke at
    alt relevant innhold er med på alle variantsider.
 
+Hvis en dialog dekker nettsiden under redigering, velg **Pause**, lukk
+dialogen på nettsiden og velg **Fortsett**. Klikk i pausen blir ikke lagret.
+Hold deg på samme side. Bruk valget for informasjonskapsler for gjentatte bannere.
+
+Hvis ClinVar viser reCAPTCHA når du åpner eksempelet, fullfør kontrollen i
+samme Edge-fane. VPM venter i opptil fem minutter når den gjenkjenner
+reCAPTCHA i sidetittelen. Dette gjelder redigering, sidebilde og test av oppsett.
+
 Velg et lagret bilde og **Trinn**. Dra trinnene i ønsket rekkefølge eller
 bruk pilene. Velg **Åpne**, **Lukk**, **Fane** eller **Vent på** og skriv
 navnet slik det står på nettsiden. Velg **Oppdater** eller **Legg til**.

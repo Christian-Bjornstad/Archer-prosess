@@ -57,6 +57,13 @@ def main(preview=None):
         assert page.evaluate("document.querySelector('details').open")
         select(page, "#variant")
         select(page, "#result")
+        page.evaluate("document.body.insertAdjacentHTML('afterbegin', '<button id=survey>No thanks</button>')")
+        page.evaluate("document.querySelector('#survey').onclick = function(){this.remove()}; true")
+        button(page, "pause")
+        assert page.evaluate("document.querySelector('#vpm-edge-editor').shadowRoot.getElementById('save').disabled")
+        select(page, "#survey")
+        assert page.evaluate("!document.querySelector('#survey')")
+        button(page, "pause")
         button(page, "clear")
         button(page, "undo")
         if preview:

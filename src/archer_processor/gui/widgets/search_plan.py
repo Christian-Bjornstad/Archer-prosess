@@ -383,6 +383,8 @@ class ImageReview(ScreenDialog):
 
 
 class PreviewThread(QThread):
+    verification = pyqtSignal(bool)
+
     def __init__(self, profile: Path, database: str, parent, mode="preview"):
         super().__init__(parent)
         self.mode = mode
@@ -401,11 +403,11 @@ class PreviewThread(QThread):
         try:
             if self.mode == "preview":
                 self.result = preview_sections(self.profile, self.database, self.isInterruptionRequested,
-                                               reject=self.options.get("reject", False))
+                                               reject=self.options.get("reject", False), on_check=self.verification.emit)
             else:
                 self.result = example_session(self.profile, self.database, self.areas, self.signatures,
                                               self.options, self.index, self.isInterruptionRequested,
-                                              test=self.mode == "test",
+                                              test=self.mode == "test", on_check=self.verification.emit,
                                               on_preview=lambda i, data: self.images.append(data))
         except Exception as exc:
             self.error = str(exc)
@@ -872,10 +874,17 @@ class SearchPlanDialog(ScreenDialog):
         if mode == "test":
             self.tested.pop(db, None)
         self.worker = PreviewThread(profile, db, self, mode)
+        self.worker.verification.connect(self.verification_changed)
         self.worker.finished.connect(self.show_preview)
         self.capture_info.setText("Tester i Edge …" if mode == "test" else "Velg i Edge …")
         self.set_busy(True)
         self.worker.start()
+
+    def verification_changed(self, waiting):
+        if self.worker is not self.sender() or self.worker.cancelled:
+            return
+        self.capture_info.setText("Fullfør reCAPTCHA i Edge" if waiting else
+                                  "Tester i Edge …" if self.worker.mode == "test" else "Velg i Edge …")
 
     def show_preview(self):
         worker, self.worker = self.worker, None
