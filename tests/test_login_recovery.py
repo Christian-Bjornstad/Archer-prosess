@@ -444,3 +444,90 @@ def test_unconfirmed_sources_named_after_session_check(window):
     summary = window.session_check_summary.text()
     assert "COSMIC" in summary and "Franklin" in summary and "1/3" in summary
     assert "ClinVar" not in summary
+
+
+def test_post_run_offer_is_scoped_and_does_not_replay_completed_rows(window, monkeypatch, tmp_path):
+    from archer_processor.core.models import ProcessingResult, DatabaseEvidence, VariantRecord
+    from archer_processor.services.browser_review import BrowserReviewService
+    from PyQt6.QtCore import QTimer
+
+    path = tmp_path / "example.tsv"
+    rows = [VariantRecord(path, i, "Test", "GENE", f"NM_999999.1:c.{i}dup") for i in range(1, 6)]
+    window.result = ProcessingResult(path, tmp_path / "result.xlsx", "2026-12-14", rows, [])
+    keys = list(map(BrowserReviewService.variant_key, rows))
+    items = {k: [DatabaseEvidence("ClinVar", status, "", raw={"failure_stage": "browser_verification"})]
+             for k, status in zip(keys, ["verification_required", "deferred", "found", "error"])}
+    window.evidence = items
+    assert window._collect_clinvar_offer(items, ["Test"])
+    original = window._clinvar_dialog
+    def choose(count, reports):
+        assert count == 2 and reports == ["Test"]
+        box, resume = original(count, reports)
+        QTimer.singleShot(0, resume.click)
+        return box, resume
+
+    monkeypatch.setattr(window, "_clinvar_dialog", choose)
+    monkeypatch.setattr(window, "_start_run_journal", lambda *args: None)
+    monkeypatch.setattr(app.QThread, "start", lambda *args: None)
+    window._offer_clinvar_recovery()
+    worker = window.database_worker
+    assert worker.variants == rows[:2] and worker.browser_databases == ["ClinVar"]
+    assert worker._browser_service().clinvar_interactive
+    assert window._active_search_report_patient_ids == ["Test"]
+    assert window._clinvar_offer is None
+
+
+def test_clinvar_offer_later_or_changed_workbook_does_not_start_search(window, monkeypatch):
+    from archer_processor.core.models import DatabaseEvidence
+    from PyQt6.QtCore import QTimer
+
+    window.result = object()
+    items = {"test": [DatabaseEvidence("ClinVar", "verification_required", "",
+                                      raw={"failure_stage": "browser_verification"})]}
+    assert window._collect_clinvar_offer(items, [])
+    original = window._clinvar_dialog
+    seen = []
+    def later(count, reports):
+        box, resume = original(count, reports)
+        seen.append(count)
+        QTimer.singleShot(0, box.reject)
+        return box, resume
+    monkeypatch.setattr(window, "_clinvar_dialog", later)
+    monkeypatch.setattr(window, "_start_database_search", lambda **kw: pytest.fail("unexpected search"))
+    window._offer_clinvar_recovery()
+    assert window._collect_clinvar_offer(items, [])
+    window.result = object()
+    window._offer_clinvar_recovery()
+    assert seen == [1] and window._clinvar_offer is None
+
+
+def test_clinvar_offer_waits_for_workbook_before_priority_reports(window, qt_app, tmp_path, monkeypatch):
+    from archer_processor.core.models import DatabaseEvidence, ProcessingResult, VariantRecord
+    from PyQt6.QtCore import QTimer
+
+    path = tmp_path / "synthetic.tsv"
+    target = tmp_path / "review.xlsx"
+    row = VariantRecord(path, 1, "DEMO", "GENE", "NM_999999.1:c.10dup")
+    key = app.BrowserReviewService.variant_key(row)
+    window.result = ProcessingResult(path, target, "2026-12-14", [row], [])
+    window._active_search_report_patient_ids = ["DEMO"]
+    window._set_busy("Searching")
+    observed = []
+    original = window._clinvar_dialog
+
+    def later(count, reports):
+        observed.append(("offer", count, target.is_file(), window.workbook_write_thread is None))
+        box, resume = original(count, reports)
+        QTimer.singleShot(0, box.reject)
+        return box, resume
+
+    monkeypatch.setattr(window, "_clinvar_dialog", later)
+    monkeypatch.setattr(window, "_start_patient_reports", lambda ids: observed.append(("reports", ids)))
+    window._database_finished({key: [DatabaseEvidence("ClinVar", "verification_required", "",
+                                                     raw={"failure_stage": "browser_verification"})]})
+    assert not observed
+    end = time.monotonic() + 6
+    while len(observed) < 2 and time.monotonic() < end:
+        qt_app.processEvents()
+        time.sleep(.005)
+    assert observed == [("offer", 1, True, True), ("reports", ["DEMO"])]

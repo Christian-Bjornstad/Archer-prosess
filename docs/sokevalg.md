@@ -169,8 +169,7 @@ dialogen på nettsiden og velg **Fortsett**. Klikk i pausen blir ikke lagret.
 Hold deg på samme side. Bruk valget for informasjonskapsler for gjentatte bannere.
 
 Hvis ClinVar viser reCAPTCHA når du åpner eksempelet, fullfør kontrollen i
-samme Edge-fane. VPM venter i opptil fem minutter når den gjenkjenner
-reCAPTCHA i sidetittelen. Dette gjelder redigering, sidebilde og test av oppsett.
+samme Edge-fane eller avbryt testen. Dette gjelder redigering, sidebilde og test av oppsett.
 
 Velg et lagret bilde og **Trinn**. Dra trinnene i ønsket rekkefølge eller
 bruk pilene. Velg **Åpne**, **Lukk**, **Fane** eller **Vent på** og skriv
@@ -246,9 +245,16 @@ Avklar bruk av eksterne kilder lokalt. Start med eksemplene i søkevinduet.
 
 ## Bekreftelse ved ClinVar-søk
 
-Når VPM kjenner igjen reCAPTCHA i sidetittelen, vises en melding i
-**Kilder og søk**. Fullfør kontrollen i samme Edge-fane innen fem minutter.
-VPM prøver den opprinnelige forespørselen én gang til for varianten.
-En ny kontroll ved samme oppslag eller utløpt ventetid gir **Bekreftelse kreves**.
-Resten av ClinVar-køen utsettes. Andre kilder kan fortsette på samme pasient.
-Start ventende søk igjen for å fortsette med uferdige oppslag.
+1. Før søk kan du velge **Sjekk innlogging**, **Sjekk** under ClinVar eller
+   **Test alle kilder → Start test**. Ved **Bekreft i Edge** fullfører du
+   kontrollen i fanen som VPM åpner. En godkjent test gjelder der og da.
+2. Hvis VPM gjenkjenner reCAPTCHA i sidetittelen under søket, utsettes
+   oppslaget og resten av ClinVar-køen med en gang. Andre kilder fortsetter.
+3. Når søket er ferdig, viser VPM antall utsatte oppslag. Velg
+   **Åpne Edge og fortsett**. Fullfør kontrollen hvis den vises.
+   VPM forsøker bare de utsatte ClinVar-oppslagene fra denne kjøringen.
+   En ny kontroll senere i køen gir et nytt varsel ved slutten av søket.
+4. Velg **Senere** for å avslutte uten nye oppslag. Eventuelle bestilte
+   vedlegg lages da med tilgjengelige resultater. Velg ClinVar og samme
+   pasienter når du starter ventende søk senere. Lag vedleggene på nytt
+   hvis du trenger de nye treffene.

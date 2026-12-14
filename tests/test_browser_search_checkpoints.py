@@ -176,3 +176,24 @@ def test_unresolved_clinvar_check_preserves_previous_and_defers_rest(tmp_path, m
         "found", "verification_required", "deferred"]
     assert len(calls) == 2 and context.closed
     assert service.lookup_run.paused == {"ClinVar"}
+
+
+def test_clinvar_defers_later_patients_without_opening_edge_again(tmp_path, monkeypatch):
+    from archer_processor.services.lookup_run import LookupRun
+
+    seen = []
+    def lookup(page, variant, directory, **kwargs):
+        seen.append(variant.sample)
+        return DatabaseEvidence("ClinVar", "verification_required", "",
+                                raw={"failure_stage": "browser_verification"})
+
+    service, _ = isolated_service(tmp_path, monkeypatch, lookup)
+    service.lookup_run = LookupRun()
+    first, later = variants()
+    rows = [first, replace(first, source_row=4, hgvsc="NM_000546.6:c.525G>A")]
+    first_results = service.search_variants(rows, ["ClinVar"], tmp_path / "first")
+    later_results = service.search_variants([later], ["ClinVar"], tmp_path / "later")
+    assert seen == [first.sample]
+    items = [v[0] for v in {**first_results, **later_results}.values()]
+    assert [v.status for v in items] == ["verification_required", "deferred", "deferred"]
+    assert all(v.raw["failure_stage"] == "browser_verification" for v in items)

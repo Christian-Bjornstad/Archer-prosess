@@ -406,3 +406,19 @@ def test_oncokb_requires_same_evidence_for_manual_and_automatic_checks(
     page = SimpleNamespace(url=url, evaluate=lambda *args, **kwargs: snapshot)
     assert BrowserSessionCheckService(review).inspect_page("OncoKB", page).status == expected
     assert review._session_authenticated("OncoKB", page) == (expected == "authenticated")
+
+
+def test_interactive_clinvar_access_check_requires_verified_page(saved_login_check):
+    checker, page, closed = saved_login_check
+    page.url = checker.review_service.login_url("ClinVar")
+    page.body = "ClinVar"
+    page.selectors.clear()
+    events = []
+    page.requires_recaptcha = lambda: "manual" not in events
+    page.show_for_verification = lambda: events.append("shown")
+    page.wait_for_timeout = lambda ms: events.append("manual")
+    assert checker.inspect_page("ClinVar", page).status == "verification_required"
+    checker.on_verification = lambda item: events.append(item.status)
+    assert checker.check("ClinVar").status == "public"
+    assert events == ["verification_required", "shown", "manual"]
+    assert closed == [True]

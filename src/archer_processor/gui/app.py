@@ -214,6 +214,12 @@ def _variants_grouped_by_patient(variants) -> list[tuple[str, list]]:
     return list(grouped.items())
 
 
+def _only_clinvar_deferred(databases, services) -> bool:
+    # No navigation or request delay is needed to mark later rows deferred.
+    run = getattr(services.get("ClinVar"), "lookup_run", None)
+    return databases == ["ClinVar"] and isinstance(run, LookupRun) and run.clinvar_blocked
+
+
 def _browser_database_lanes(databases: list[str]) -> list[tuple[str, list[str]]]:
     requested = set(databases)
     fast_databases = [
@@ -448,6 +454,7 @@ class DatabaseWorker(QObject):
     progress = pyqtSignal(int, int, str)
     paused = pyqtSignal(bool)
     report_outcome = pyqtSignal(object)
+    activity = pyqtSignal(object)
 
     def __init__(
         self,
@@ -464,6 +471,7 @@ class DatabaseWorker(QObject):
     ):
         super().__init__()
         self.variants = variants
+        self.clinvar_recovery = False
         self.api_databases = api_databases
         self.browser_databases = browser_databases
         self.databases = [*api_databases, *browser_databases]
@@ -552,7 +560,7 @@ class DatabaseWorker(QObject):
                     self.source_state.emit(patient_id, database, False)
 
                 if self.browser_databases:
-                    if patient_index > 1:
+                    if patient_index > 1 and not _only_clinvar_deferred(self.browser_databases, browser_services):
                         self._wait(
                             f"{prefix}: website safety buffer before signed-in sources"
                         )
@@ -644,6 +652,13 @@ class DatabaseWorker(QObject):
         prefix: str,
     ) -> dict[str, list[DatabaseEvidence]]:
         started_at = time.monotonic()
+
+        def activity(database, action):
+            if action in {"Starting provider", "Provider finished"}:
+                self.source_state.emit(patient_id, database, action == "Starting provider")
+            if self.clinvar_recovery and database == "ClinVar":
+                self.activity.emit(RunActivity(datetime.now(), database=database, message=action))
+
         result = service.search_variants(
             patient_variants,
             databases,
@@ -653,9 +668,7 @@ class DatabaseWorker(QObject):
             ),
             completed_sources=self.completed_sources,
             checkpoint=self.evidence_updated.emit,
-            activity=lambda database, action: self.source_state.emit(
-                patient_id, database, action == "Starting provider"
-            ) if action in {"Starting provider", "Provider finished"} else None,
+            activity=activity,
             prior_evidence=self.existing_evidence,
         )
         elapsed = time.monotonic() - started_at
@@ -665,6 +678,7 @@ class DatabaseWorker(QObject):
     def _browser_service(self) -> BrowserReviewService:
         service = _review_service(self.settings, self._stop_requested, self._wait_if_paused)
         service.lookup_run = LookupRun(self.settings.setup_revision)
+        service.clinvar_interactive = self.clinvar_recovery
         return service
 
     def request_pause(self) -> None:
@@ -806,6 +820,7 @@ class BrowserSessionCheckWorker(QObject):
                 mtbp_email=self.settings.mtbp_email,
                 mtbp_password=self.settings.mtbp_password,
             ))
+            service.on_verification = self.checked.emit
             if self.database is None:
                 results = service.check_all(on_result=self.checked.emit)
             else:
@@ -902,7 +917,7 @@ class BrowserReviewWorker(QObject):
                 self.patient_finished.emit(patient_evidence)
                 self.status.emit(f"{prefix}: browser sources complete")
                 self.progress.emit(patient_index, len(patients), f"Completed {patient_id}")
-                if patient_index < len(patients):
+                if patient_index < len(patients) and not _only_clinvar_deferred(self.databases, lane_services):
                     delay = random.randint(
                         max(0, int(self.settings.browser_delay_seconds)),
                         max(
@@ -1366,6 +1381,7 @@ class MainWindow(QMainWindow):
         self._active_sources: set[tuple[str, str]] = set()
         self._search_pending_pairs: set[tuple[str, str]] = set()
         self._queue_databases: set[str] = set()
+        self._clinvar_offer = None
         self._active_search_report_patient_ids: list[str] = []
         self._pending_report_after_workbook: list[str] = []
         self._waiting_final_workbook = False
@@ -2766,16 +2782,18 @@ class MainWindow(QMainWindow):
         scope_label: str = "alle pasienter",
         retry_failed_only: bool = False,
         only_database: str | None = None,
+        clinvar_keys: set[str] | None = None,
     ) -> None:
         if self._operation_active or not self.result:
             return
-        if not self._save_settings(silent=True):
+        if clinvar_keys is None and not self._save_settings(silent=True):
             return
-        databases = [name for name, check in self.db_checks.items() if check.isChecked()]
+        databases = (["ClinVar"] if clinvar_keys is not None else
+                     [name for name, check in self.db_checks.items() if check.isChecked()])
         if not databases:
             QMessageBox.warning(self, "No sources", "Select at least one evidence source.")
             return
-        browser_databases = self._selected_browser_databases()
+        browser_databases = databases if clinvar_keys is not None else self._selected_browser_databases()
         if only_database:
             if only_database not in browser_databases:
                 return
@@ -2783,7 +2801,13 @@ class MainWindow(QMainWindow):
         api_databases: list[str] = []
         completed_sources = _completed_evidence_sources(self.evidence)
         eligible_variants = self._variants_for_search(patient_ids=patient_ids)
-        if retry_failed_only:
+        if clinvar_keys is not None:
+            variants = eligible_variants = [
+                v for v in eligible_variants
+                if BrowserReviewService.variant_key(v) in clinvar_keys
+                and (BrowserReviewService.variant_key(v), "ClinVar") not in completed_sources
+            ]
+        elif retry_failed_only:
             retry_pairs = _retryable_source_pairs(
                 eligible_variants, self.evidence, databases, include_misses=bool(only_database)
             )
@@ -2867,6 +2891,8 @@ class MainWindow(QMainWindow):
             self.evidence,
             eligible_variants,
         )
+        if clinvar_keys is not None:
+            worker.clinvar_recovery = True
         thread = QThread(self)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -2892,9 +2918,63 @@ class MainWindow(QMainWindow):
         self.database_worker = worker
         thread.start()
 
+    def _collect_clinvar_offer(self, evidence, reports):
+        keys = {key for key, items in evidence.items() for item in items
+                if item.database == "ClinVar" and item.status in {"verification_required", "deferred"}
+                and item.raw.get("failure_stage") == "browser_verification"}
+        if not keys:
+            return False
+        self._clinvar_offer = (self.result, keys, list(reports))
+        return True
+
+    def _clinvar_dialog(self, count, reports):
+        box = QMessageBox(self)
+        box.setWindowTitle("ClinVar · reCAPTCHA")
+        box.setText(f"Søket er ferdig. ClinVar krever bekreftelse i Edge.\n"
+                    f"{count} ClinVar-oppslag gjenstår.")
+        detail = "Fullfør reCAPTCHA hvis den vises. VPM fortsetter automatisk med de utsatte oppslagene."
+        if reports:
+            detail += " Velger du Senere, lages vedleggene med resultatene som foreligger."
+        box.setInformativeText(detail)
+        resume = box.addButton("Åpne Edge og fortsett", QMessageBox.ButtonRole.AcceptRole)
+        later = box.addButton("Senere", QMessageBox.ButtonRole.RejectRole)
+        box.setEscapeButton(later)
+        box.setDefaultButton(resume)
+        return box, resume
+
+    def _offer_clinvar_recovery(self):
+        if not self._clinvar_offer or self._closing:
+            return
+        analysis, keys, reports = self._clinvar_offer
+        if not analysis or analysis is not self.result:
+            self._clinvar_offer = None
+            return
+        if self._browser_recovery_blocked():
+            if not self._operation_active:
+                QTimer.singleShot(100, self._offer_clinvar_recovery)
+            return
+        self._clinvar_offer = None
+        box, resume = self._clinvar_dialog(len(keys), reports)
+        QApplication.alert(self)
+        box.exec()
+        accepted = box.clickedButton() == resume
+        box.deleteLater()
+        if analysis is not self.result or self._closing:
+            return
+        if accepted:
+            self._start_database_search(clinvar_keys=keys, report_after_search=reports,
+                                        scope_label="utsatte ClinVar-oppslag")
+        elif reports:
+            if self.workbook_write_pending:
+                self._pending_report_after_workbook = reports
+            else:
+                self._start_patient_reports(reports)
+
     def _database_finished(self, evidence: dict) -> None:
         report_patient_ids = list(self._active_search_report_patient_ids)
         self._active_search_report_patient_ids = []
+        if self._collect_clinvar_offer(evidence, report_patient_ids):
+            report_patient_ids = []
         self._pending_report_after_workbook = report_patient_ids
         _merge_evidence_results(self.evidence, evidence)
         self._log(_evidence_completion_summary(self.evidence))
@@ -3118,6 +3198,7 @@ class MainWindow(QMainWindow):
         text, color = {
             "authenticated": ("Innlogget", Palette.green),
             "public": ("Offentlig tilgang", Palette.navy),
+            "verification_required": ("Bekreft i Edge", Palette.yellow),
             "login_required": ("Ikke innlogget", Palette.yellow),
             "unknown": ("Ikke bekreftet", Palette.yellow),
             "error": ("Kunne ikke sjekke", Palette.red),
@@ -3149,6 +3230,8 @@ class MainWindow(QMainWindow):
             if not missing
             else f"Ikke bekreftet hos {', '.join(missing)}. Sjekk tilgang eller velg Logg inn."
         )
+        if any(item.status == "verification_required" for item in results):
+            detail = "Velg Sjekk under ClinVar og fullfør reCAPTCHA i Edge."
         source = f"{scope[0]} · " if len(scope) == 1 else ""
         self.session_check_summary.setText(f"Sjekket {datetime.now():%H:%M} · {source}{ready}/{len(scope)} klare. {detail}")
         self._session_controls_changed()
@@ -3424,6 +3507,7 @@ class MainWindow(QMainWindow):
         )
 
     def _browser_review_finished(self, browser_evidence: dict) -> None:
+        self._collect_clinvar_offer(browser_evidence, [])
         self._merge_browser_evidence(browser_evidence)
         self._refresh_operations_cockpit()
         self._auto_rewrite_workbook()
@@ -4386,6 +4470,8 @@ class MainWindow(QMainWindow):
         self._update_evidence_summary()
         self._refresh_import_step()
         self.status_bar.showMessage("Klar", 3000)
+        if self._clinvar_offer:
+            QTimer.singleShot(0, self._offer_clinvar_recovery)
 
     def _update_process_state(self) -> None:
         self._refresh_import_step()

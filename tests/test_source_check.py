@@ -83,3 +83,18 @@ def test_single_source_preserves_other_results(qt_app, monkeypatch):
     assert dialog.table.item(0, 3).text() == "18 bilder OK"
     assert dialog.table.item(1, 3).text() == "1 bilde OK"
     dialog.reject()
+
+
+def test_source_test_reports_recaptcha_on_example_even_after_public_access():
+    from archer_processor.services.browser_review import CLINVAR_PROMPT
+    events = []
+    access = SimpleNamespace(check=lambda db: SimpleNamespace(status="public"),
+                             on_verification=lambda item: events.append(item.status))
+
+    def search(variants, databases, folder, progress):
+        progress(CLINVAR_PROMPT)
+        return {"test": [DatabaseEvidence("ClinVar", "verification_required", "")]}
+
+    row = check_source(SimpleNamespace(search_variants=search), access, "ClinVar")
+    assert row == ("Bekreft i Edge", "Utsatt", "–")
+    assert events == ["verification_required"]

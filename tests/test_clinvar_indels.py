@@ -184,7 +184,7 @@ def test_record_timeout_keeps_one_query_and_does_not_blindly_retry(tmp_path):
     assert result.raw["failure_kind"] == "transient"
 
 
-@pytest.mark.parametrize("mode", ["resume", "repeat", "timeout", "cancel", "closed"])
+@pytest.mark.parametrize("mode", ["resume", "repeat", "unattended", "cancel", "closed"])
 def test_manual_verification_retries_only_after_user_action(tmp_path, monkeypatch, mode):
     from archer_processor.services.browser_review import BrowserReviewCancelled
 
@@ -196,8 +196,7 @@ def test_manual_verification_retries_only_after_user_action(tmp_path, monkeypatc
             self.visits.append(url)
 
         def requires_recaptcha(self):
-            return not self.waits or mode in ("timeout", "repeat") and (
-                mode == "timeout" or len(self.visits) > 1)
+            return not self.waits or (mode == "repeat" and len(self.visits) > 1)
 
         def show_for_verification(self):
             self.shown += 1
@@ -208,11 +207,8 @@ def test_manual_verification_retries_only_after_user_action(tmp_path, monkeypatc
     service = BrowserReviewService(profile_root=tmp_path,
         stop_requested=lambda: mode == "cancel" and bool(page.shown))
     monkeypatch.setattr(service, "_capture_clinvar_result", lambda v, e, p, d: e)
-    if mode == "timeout":
-        import types
-        import itertools
-        monkeypatch.setattr("archer_processor.services.browser_review.time",
-                            types.SimpleNamespace(monotonic=itertools.count(step=301).__next__))
+    if mode != "unattended":
+        service.clinvar_interactive = True
     messages = []
 
     def lookup():
@@ -225,7 +221,11 @@ def test_manual_verification_retries_only_after_user_action(tmp_path, monkeypatc
         item = lookup()
         assert item.status == ("found" if mode == "resume" else "verification_required")
         assert len(item.raw["query_attempts"]) == len(page.visits)
-    assert page.shown == 1 and "reCAPTCHA" in messages[0]
+    if mode == "unattended":
+        assert not page.shown and not page.waits and not messages
+        assert item.raw["failure_stage"] == "browser_verification"
+    else:
+        assert page.shown == 1 and "reCAPTCHA" in messages[0]
     assert len(page.visits) == (2 if mode in ("resume", "repeat") else 1)
     assert len(set(page.visits)) == 1
 

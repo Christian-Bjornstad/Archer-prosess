@@ -49,7 +49,7 @@ from archer_processor.services.variant_identity import (
 )
 
 
-CLINVAR_PROMPT = "ClinVar · Fullfør reCAPTCHA i Edge innen fem minutter"
+CLINVAR_PROMPT = "ClinVar · Fullfør reCAPTCHA i Edge"
 
 
 class _ClinVarCheck(Exception):
@@ -190,6 +190,8 @@ class BrowserReviewService:
         self.capture_validator = capture_validator
         self.login_confirmed = False
         self.lookup_run = None
+        # Set only by an attended source test or explicit post-run recovery.
+        self.clinvar_interactive = False
         self._cosmic_cache: dict[tuple[str, ...], DatabaseEvidence] = {}
         self._result_checkpoint: Callable[[dict[str, list[DatabaseEvidence]]], None] | None = None
         self._mtbp_rejected_transcript_queries: set[str] = set()
@@ -1283,7 +1285,7 @@ class BrowserReviewService:
                 "ClinVar",
                 accept_downloads=True,
                 viewport={"width": 1440, "height": 1000},
-                background=self.browser_background,
+                background=self.browser_background and not self.clinvar_interactive,
             )
             page = context.pages[0] if context.pages else context.new_page()
             try:
@@ -1308,13 +1310,16 @@ class BrowserReviewService:
                             url=page.url,
                             raw={"failure_stage": "website lookup"},
                         )
+                    # Subsequent variants must never hold up an unattended queue.
+                    self.clinvar_interactive = False
                     self._publish_variant_result(variant, results[key])
                     if results[key].status == "verification_required":
                         if progress:
                             progress("ClinVar · Bekreftelse mangler. Start ventende søk senere.")
                         for remaining in variants[index:]:
                             results.setdefault(self.variant_key(remaining), DatabaseEvidence(
-                                "ClinVar", "deferred", "Venter på bekreftelse i Edge."))
+                                "ClinVar", "deferred", "Venter på bekreftelse i Edge.",
+                                raw={"failure_stage": "browser_verification"}))
                         break
                     if index < len(variants):
                         self._wait_between_queries(page, "ClinVar", progress=progress)
@@ -1338,7 +1343,7 @@ class BrowserReviewService:
             result = self._resolve_clinvar_queries(page, variant, artifact_directory, attempts, rejected, progress)
         except _ClinVarCheck:
             result = DatabaseEvidence(
-                "ClinVar", "verification_required", "Fullfør reCAPTCHA i Edge ved neste søk.",
+                "ClinVar", "verification_required", "reCAPTCHA i Edge. Oppslaget er utsatt.",
                 raw={"failure_stage": "browser_verification"},
             )
         except LayoutChanged as exc:
@@ -1365,17 +1370,14 @@ class BrowserReviewService:
             try:
                 return self._wait_for_clinvar_result(page)
             except _ClinVarCheck:
-                if retried:
+                if retried or not self.clinvar_interactive:
                     raise
             if progress:
                 progress(CLINVAR_PROMPT)
             try:
                 page.show_for_verification()
-                deadline = time.monotonic() + 300
                 while page.requires_recaptcha():
                     self._check_cancelled()
-                    if time.monotonic() >= deadline:
-                        raise _ClinVarCheck
                     page.wait_for_timeout(500)
                 self._check_cancelled()
             except _ClinVarCheck:

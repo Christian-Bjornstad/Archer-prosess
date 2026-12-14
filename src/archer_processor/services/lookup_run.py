@@ -83,6 +83,7 @@ class LookupRun:
         self.cache = {}
         self.failures = Counter()
         self.paused = set()
+        self.clinvar_blocked = False
 
     def annotate(self, item, elapsed):
         _check_images(item)
@@ -113,7 +114,10 @@ class LookupRun:
                 self.annotate(cached, 0)
                 results[key(variant)] = cached
             elif db in self.paused:
-                results[key(variant)] = interrupted(variant, "deferred", "Kilden er satt på pause for denne kjøringen.")
+                item = interrupted(variant, "deferred", "Kilden er satt på pause for denne kjøringen.")
+                if db == "ClinVar" and self.clinvar_blocked:
+                    item.raw["failure_stage"] = "browser_verification"
+                results[key(variant)] = item
             else:
                 pending.append(variant)
         if not pending:
@@ -162,6 +166,8 @@ class LookupRun:
             self.retrying = True
             attempt(retry)
         live = [results[key(v)] for v in pending]
+        if db == "ClinVar" and any(v.raw.get("failure_stage") == "browser_verification" for v in live):
+            self.clinvar_blocked = True
         failed = all(_transient(item) or item.status == "layout_changed" or item.raw.get("layout_warning")
                      for item in live)
         self.failures[db] = self.failures[db] + 1 if failed else 0

@@ -26,12 +26,18 @@ class CheckThread(QThread):
             if self.isInterruptionRequested():
                 break
             self.result.emit(index, ("Tester …", "–", "–"))
+            access.on_verification = lambda status, i=index: self.result.emit(i, ("Bekreft i Edge", "–", "–"))
+            if db == "ClinVar":
+                self.review.clinvar_interactive = True
             try:
                 row = check_source(self.review, access, db, on_access=self.access_checked.emit)
             except BrowserReviewCancelled:
                 break
             except Exception:
                 row = ("Sjekk Edge", "Ikke fullført", "–")
+            finally:
+                if db == "ClinVar":
+                    self.review.clinvar_interactive = False
             self.result.emit(index, row)
 
 

@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from archer_processor.services.browser_review import BROWSER_DATABASES, BrowserAutomationUnavailable, BrowserReviewService
 
 
-SessionState = Literal["authenticated", "public", "login_required", "unknown", "error"]
+SessionState = Literal["authenticated", "public", "login_required", "unknown", "error", "verification_required"]
 
 _SESSION_PROBE = r"""() => {
     const visible = el => {
@@ -56,6 +56,7 @@ class BrowserSessionCheckService:
 
     def __init__(self, review_service: BrowserReviewService, *, settle_timeout_ms: int = 3_000) -> None:
         self.review_service = review_service
+        self.on_verification: Callable[[BrowserSessionStatus], None] | None = None
         self.settle_timeout_ms = max(0, min(5_000, int(settle_timeout_ms)))
 
     def check_all(
@@ -98,6 +99,17 @@ class BrowserSessionCheckService:
                         timeout=max(1, min(15_000, review.navigation_timeout_ms)),
                     )
                     result = self._settle_page(database, page)
+                    if result.status == "verification_required" and self.on_verification:
+                        self.on_verification(result)
+                        try:
+                            page.show_for_verification()
+                            while page.requires_recaptcha():
+                                if review.stop_requested():
+                                    return result
+                                page.wait_for_timeout(400)
+                            result = self._settle_page(database, page)
+                        except Exception:
+                            return result  # Closing Edge cancels just this check.
                     # Only a visible form on the provider's trusted HTTPS host
                     # can trigger credential entry. A redirect or public page cannot.
                     if database == "ClinVar" or result.status != "login_required":
@@ -161,6 +173,8 @@ class BrowserSessionCheckService:
         """Require visible, provider-specific evidence before confirming access."""
         review = self.review_service
         review.login_url(database)  # Validate the provider before reading a page.
+        if database == "ClinVar" and getattr(page, "requires_recaptcha", lambda: False)():
+            return BrowserSessionStatus(database, "verification_required", "Fullfør reCAPTCHA i Edge.")
         snapshot = page.evaluate(_SESSION_PROBE, timeout_ms=2_000)
         boolean_fields = ("login_form", "sign_out", "mtbp_form", "franklin_search", "clinvar_page", "access_error")
         if (

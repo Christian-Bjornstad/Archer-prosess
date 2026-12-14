@@ -249,7 +249,7 @@ def prepare_example(page, database, cancelled, *, editing=False, reject=False, o
         section.locator("input[type='search']").fill("lymphoid")
         page.wait_for_timeout(1200)
     # Keep the same tab open. A verification page can quote the requested VCV.
-    polls, checks = 225, 750
+    polls = 225
     waiting = False
     while polls:
         if cancelled():
@@ -261,9 +261,6 @@ def prepare_example(page, database, cancelled, *, editing=False, reject=False, o
                 if on_check:
                     on_check(waiting)
             if checking:
-                if not checks:
-                    raise ValueError("ClinVar · reCAPTCHA ble ikke fullført i Edge innen fem minutter.")
-                checks -= 1
                 page.wait_for_timeout(400)
                 continue
         polls -= 1

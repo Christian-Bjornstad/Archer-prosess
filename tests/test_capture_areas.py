@@ -312,7 +312,7 @@ def test_low_content_then_layout_shift(tmp_path):
     assert [box["y"] for box in page.images] == [100,180]
 
 
-@pytest.mark.parametrize("outcome", ["resume", "cancel", "timeout", "wrong_record"])
+@pytest.mark.parametrize("outcome", ["resume", "cancel", "wrong_record"])
 def test_clinvar_example_waits_in_same_tab_for_manual_check(outcome):
     from archer_processor.services.capture_areas import EXAMPLES, prepare_example
 
@@ -328,7 +328,7 @@ def test_clinvar_example_waits_in_same_tab_for_manual_check(outcome):
 
         def evaluate(self, script):
             if "document.title" in script:
-                return self.polls < 250 or outcome == "timeout"
+                return self.polls < 800
 
         def wait_for_timeout(self, ms):
             self.polls += 1
@@ -336,7 +336,7 @@ def test_clinvar_example_waits_in_same_tab_for_manual_check(outcome):
                 self.url = EXAMPLES["ClinVar"].replace("12374", "99999")
 
         def locator(self, selector):
-            assert self.polls >= 250 and outcome != "timeout"
+            assert self.polls >= 800
             return self
 
         def inner_text(self, **kwargs):
@@ -357,9 +357,5 @@ def test_clinvar_example_waits_in_same_tab_for_manual_check(outcome):
     elif outcome == "wrong_record":
         with pytest.raises(ValueError, match="forlatt"):
             run()
-    else:
-        with pytest.raises(ValueError, match="reCAPTCHA"):
-            run()
-        assert page.polls == 750
     assert page.visits == 1
     assert states == ([True, False] if outcome in ("resume", "wrong_record") else [True])
