@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .survey import SURVEY_LABELS, SURVEY_SCRIPT, apply_survey
 from .capture_areas import CLINVAR_DEFAULT, EXAMPLES, LayoutChanged, area_slots, check_record_url
 
 _ACTIONS = Path(__file__).with_name("edge_controls.js").read_text(encoding="utf-8")
@@ -30,7 +31,8 @@ def valid_actions(actions, areas):
     if not isinstance(actions, dict):
         return False
     for db, options in actions.items():
-        if (db not in EXAMPLES or not isinstance(options, dict) or set(options) != {"reject", "steps"}
+        if (db not in EXAMPLES or not isinstance(options, dict) or set(options) - {"survey"} != {"reject", "steps"}
+                or ("survey" in options and options["survey"] not in SURVEY_LABELS)
                 or type(options["reject"]) is not bool or not isinstance(options["steps"], dict)):
             return False
         slots = {str(i) for i, slot in enumerate(area_slots(db), 1) if slot in areas}
@@ -108,9 +110,9 @@ def install_editor(page, url, database, number, keys, steps, reject, notice="", 
     from .capture_areas import SECTIONS_JS
 
     options = dict(url=url, source=database, number=number, keys=keys, steps=steps,
-                   maxSteps=MAX_STEPS, reject=reject, notice=notice, more=more)
+                   surveyLabels=SURVEY_LABELS, maxSteps=MAX_STEPS, reject=reject, notice=notice, more=more)
     editor = Path(__file__).with_name("edge_editor.js").read_text(encoding="utf-8")
-    if not page.evaluate(f"() => ({editor})({json.dumps(options)}, {SECTIONS_JS}, {_ACTIONS})"):
+    if not page.evaluate(f"() => ({editor})({json.dumps(options)}, {SECTIONS_JS}, {_ACTIONS}, {SURVEY_SCRIPT})"):
         raise LayoutChanged("Kunne ikke åpne redigering på eksempelsiden.")
 
 
@@ -135,6 +137,8 @@ def wait_for_editor(page, url, cancelled):
             raise InterruptedError("Avbrutt")
         if result.get("command") == "reset":
             return None
+        if result.get("command") == "survey" and result.get("label") in SURVEY_LABELS:
+            return result
         if result.get("command") not in ("apply", "next"):
             raise LayoutChanged("Redigeringen ble avbrutt.")
         return result
@@ -179,6 +183,8 @@ def example_session(profile, database, areas, signatures, options, index, cancel
         while not cancelled():
             if reload_page:
                 url = prepare_example(page, database, cancelled, editing=not test, reject=reject, on_check=on_check)
+                if test:
+                    apply_survey(page, database, options.get("survey"))
                 for i, keys in enumerate(groups if test else groups[:index]):
                     if cancelled():
                         raise InterruptedError("Avbrutt")
@@ -214,12 +220,17 @@ def example_session(profile, database, areas, signatures, options, index, cancel
             if result is None:
                 reset = reload_page = True
                 continue
+            if result.get("command") == "survey":
+                if batch or result.get("label") not in SURVEY_LABELS:
+                    raise ValueError("Ugyldig svar på spørreundersøkelsen.")
+                return {"survey": result["label"]}
             keys = result.get("keys")
             if (not valid_areas({database: keys}) or not valid_steps(result.get("steps"))
                     or type(result.get("reject")) is not bool):
                 raise ValueError("Ugyldig valg i Edge.")
             if result["reject"]:
                 reject_optional(page, database)
+            apply_survey(page, database, options.get("survey"))
             page.evaluate("window.scrollTo(0,0)")
             page.wait_for_timeout(500)
             layout = read_sections(page)

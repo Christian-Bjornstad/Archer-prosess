@@ -35,6 +35,7 @@ from archer_processor.services.evidence_audit import (
     persist_evidence_result,
     write_evidence_audit,
 )
+from archer_processor.services.survey import apply_survey
 from archer_processor.services.edge_actions import reject_optional, run_steps, valid_actions
 from archer_processor.services.browser_popups import dismiss_known_overlays, dismiss_franklin_onboarding
 from archer_processor.services.capture_validation import (
@@ -284,9 +285,10 @@ class BrowserReviewService:
         preferred = [methods[method] for method in order if method and methods[method]]
         return list(dict.fromkeys([*preferred, *queries]))
 
-    def _apply_cookie_rule(self, page: Any, database: str) -> None:
+    def _apply_dialog_rules(self, page: Any, database: str) -> None:
         if self.edge_actions.get(database, {}).get("reject"):
             reject_optional(page, database)
+        apply_survey(page, database, self.edge_actions.get(database, {}).get("survey"))
 
     def query_url(self, database: str, variant: VariantRecord) -> str:
         candidates = self.query_plan(database, variant)
@@ -764,7 +766,7 @@ class BrowserReviewService:
             timeout=self.navigation_timeout_ms,
         )
         try:
-            self._apply_cookie_rule(page, "OncoKB")
+            self._apply_dialog_rules(page, "OncoKB")
             self._wait_for_oncokb_result(page)
         except LayoutChanged as exc:
             return DatabaseEvidence("OncoKB", "layout_changed", str(exc), url=page.url,
@@ -1000,7 +1002,7 @@ class BrowserReviewService:
                     wait_until="domcontentloaded",
                     timeout=self.navigation_timeout_ms,
                 )
-                self._apply_cookie_rule(page, "COSMIC")
+                self._apply_dialog_rules(page, "COSMIC")
                 dismiss_known_overlays(page)
                 if self._login_required("COSMIC", page.url):
                     return DatabaseEvidence(
@@ -1012,7 +1014,7 @@ class BrowserReviewService:
                     )
                 try:
                     self._resolve_cosmic_mutation_page(page, variant)
-                    self._apply_cookie_rule(page, "COSMIC")
+                    self._apply_dialog_rules(page, "COSMIC")
                     dismiss_known_overlays(page)
                     if self._login_required("COSMIC", page.url):
                         raise ProviderLookupError(ProviderFailureKind.LOGIN_REQUIRED, "COSMIC session expired.")
@@ -1395,7 +1397,7 @@ class BrowserReviewService:
             if "?term=" in target:
                 attempts.append(query)
             page.goto(target, wait_until="domcontentloaded", timeout=self.navigation_timeout_ms)
-            self._apply_cookie_rule(page, "ClinVar")
+            self._apply_dialog_rules(page, "ClinVar")
             return self._wait_for_clinvar_result(page)
 
         rejected_records: set[str] = set()
@@ -1412,7 +1414,7 @@ class BrowserReviewService:
                 wait_until="domcontentloaded",
                 timeout=self.navigation_timeout_ms,
             )
-            self._apply_cookie_rule(page, "ClinVar")
+            self._apply_dialog_rules(page, "ClinVar")
             try:
                 body_text, links = read_result(query_url, query)
             except TimeoutError as exc:
@@ -1601,8 +1603,7 @@ class BrowserReviewService:
                 run_steps(page, evidence.database, evidence.url, steps, self.stop_requested)
                 if steps:
                     evidence.raw.setdefault("capture_steps", {})[str(index)] = steps
-                if options.get("reject"):
-                    reject_optional(page, evidence.database)
+                self._apply_dialog_rules(page, evidence.database)
                 if page.url != evidence.url:
                     raise LayoutChanged("Kilden byttet variant under opptaket.")
                 capture_selected(page, evidence.database, keys, target, self.capture_validator,
@@ -1638,7 +1639,7 @@ class BrowserReviewService:
         page: Any,
         artifact_directory: Path,
     ) -> DatabaseEvidence:
-        self._apply_cookie_rule(page, "ClinVar")
+        self._apply_dialog_rules(page, "ClinVar")
         if "ClinVar" in self.capture_areas:
             return self._capture_chosen_area(page, variant, api_evidence, artifact_directory)
         title = page.locator("main div.functions-container")
@@ -1754,7 +1755,7 @@ class BrowserReviewService:
             )
 
         base_path = self._screenshot_path(artifact_directory, "COSMIC", variant)
-        self._apply_cookie_rule(page, "COSMIC")
+        self._apply_dialog_rules(page, "COSMIC")
         custom = "COSMIC" in self.capture_areas
         if not custom:
             overview = self._cosmic_section(page, "Overview")
@@ -2023,7 +2024,7 @@ class BrowserReviewService:
                 wait_until="domcontentloaded",
                 timeout=self.navigation_timeout_ms,
             )
-            self._apply_cookie_rule(page, "Franklin")
+            self._apply_dialog_rules(page, "Franklin")
             dismiss_known_overlays(page)
             stage = "waiting for the Franklin search input"
             dismiss_franklin_onboarding(page)
@@ -3430,7 +3431,7 @@ class BrowserReviewService:
         page: Any,
         artifact_directory: Path,
     ) -> DatabaseEvidence:
-        self._apply_cookie_rule(page, database)
+        self._apply_dialog_rules(page, database)
         dismiss_known_overlays(page)
         if database == "OncoKB":
             self._reject_oncokb_cookies(page)
@@ -4081,6 +4082,7 @@ class BrowserReviewService:
         population_heading.wait_for(
             state="visible", timeout=self.navigation_timeout_ms
         )
+        self._apply_dialog_rules(page, "Franklin")
         prediction_section = page.locator("div.section").filter(
             has=prediction_heading
         )

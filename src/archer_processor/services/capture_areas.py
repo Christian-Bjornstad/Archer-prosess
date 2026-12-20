@@ -237,7 +237,7 @@ def capture_selected(page: Any, database: str, keys: list[str], path: Path,
 
 
 def preview_sections(
-    profile: Path, database: str, cancelled: Callable[[], bool] = lambda: False, *, reject=False, on_check=None,
+    profile: Path, database: str, cancelled: Callable[[], bool] = lambda: False, *, reject=False, on_check=None, survey=None,
 ) -> tuple[bytes, dict]:
     """Retrieve only a fixed example. Never open a URL from a saved result."""
     from .edge_cdp import sync_edge_cdp
@@ -249,6 +249,8 @@ def preview_sections(
         )
         page = context.new_page()
         expected_url = prepare_example(page, database, cancelled, reject=reject, on_check=on_check)
+        from .survey import apply_survey
+        apply_survey(page, database, survey)
         layout = read_sections(page)
         # Keep the preview in memory and bound its size even on very long pages.
         layout["width"] = min(layout["width"], 2400)

@@ -1,9 +1,10 @@
-(config, sections, control) => {
+(config, sections, control, survey) => {
   const {url, source, number, maxSteps} = config;
   if (location.href !== url || document.getElementById("vpm-edge-editor")) return false;
   const host = document.createElement("aside");
   host.id = "vpm-edge-editor";
   host.style.cssText = "all:initial!important;position:fixed!important;inset:0!important;display:block!important;pointer-events:none!important;z-index:2147483647!important";
+  host.addEventListener("click", e => e.stopPropagation());
   document.body.append(host);
   const root = host.attachShadow({mode:"open"});
   const make = (parent, tag, style, text="") => {
@@ -60,6 +61,11 @@
       info.textContent = result === "clicked" ? "Avvist." : "Brukes hvis banneret vises.";
     } else info.textContent = "Fant ingen entydig avvisningsknapp.";
   });
+  let selection = "";
+  const rememberSurvey = button(body,"remember-survey","",()=>{
+    if (selection && !paused && !busy) finish({command:"survey", label:selection});
+  });
+  rememberSurvey.hidden = true;
   const list = make(body,"div","max-height:112px;overflow:auto;font-size:13px;white-space:pre-line;overflow-wrap:anywhere;color:#35576a");
   const info = make(body,"div","min-height:2.8em");
   const size = make(body,"div",rowStyle);
@@ -129,6 +135,8 @@
     return [...distinct.values()].sort((a,b)=>a.width*a.height-b.width*b.height);
   }
   function refresh() {
+    rememberSurvey.hidden = true;
+    selection = "";
     const layout = boxes(), parts = keys.map(k=>layout.get(k));
     const names = {open:"Åpne",close:"Lukk",tab:"Fane",wait:"Vent på"};
     list.textContent = steps.map(([kind,label],i)=>(i+1)+". "+((kind.startsWith("off:")?"Av · ":kind.startsWith("maybe:")?"Hvis synlig · ":"")+names[kind.split(":").pop()])+" · "+label).join("\n");
@@ -199,6 +207,21 @@
     e.preventDefault(); e.stopImmediatePropagation();
     if (busy || location.href!==url) return;
     if (!stepMode) {
+      if (e.target.closest('button,[role=button]')) {
+        const label = config.surveyLabels.find(name => survey(url,name,false,e.target)==="selected");
+        if (label) {
+          refresh();
+          if (number !== 1 || history.length || steps.length !== config.steps.length || reject !== config.reject) {
+            info.textContent = "Velg svaret i VPM under Spørreundersøkelse. Bruk Pause for å lukke nå.";
+            return;
+          }
+          selection = label;
+          rememberSurvey.textContent = "Husk «"+label+"» i "+source;
+          rememberSurvey.hidden = false;
+          info.textContent = "Tilbake til VPM med dette valget. Utsnittet beholdes.";
+          return;
+        }
+      }
       clicks=targets(e); cursor=0;
       if (!clicks.length) { refresh(); info.textContent="Fant ingen entydig boks her.";return; }
       remember();

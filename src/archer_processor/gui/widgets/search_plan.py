@@ -20,6 +20,7 @@ from archer_processor.services.capture_areas import (
     EXAMPLES, MAX_AREAS, area_clip, area_slots, areas_for, preview_sections, structure_signature,
 )
 from archer_processor.services.profile_store import save_profile
+from archer_processor.services.survey import SURVEY_LABELS, try_survey
 from archer_processor.services.edge_actions import ACTION_NAMES, example_session
 from archer_processor.services.credentials import CredentialStoreError
 from archer_processor.services.search_options import PREFERENCES, preference_key
@@ -402,9 +403,12 @@ class PreviewThread(QThread):
 
     def run(self):
         try:
-            if self.mode == "preview":
+            if self.mode == "survey":
+                try_survey(self.options["survey"], self.isInterruptionRequested)
+            elif self.mode == "preview":
                 self.result = preview_sections(self.profile, self.database, self.isInterruptionRequested,
-                                               reject=self.options.get("reject", False), on_check=self.verification.emit)
+                                               reject=self.options.get("reject", False), survey=self.options.get("survey"),
+                                               on_check=self.verification.emit)
             else:
                 self.result = example_session(self.profile, self.database, self.areas, self.signatures,
                                               self.options, self.index, self.isInterruptionRequested,
@@ -529,6 +533,25 @@ class SearchPlanDialog(ScreenDialog):
         self.review_btn.clicked.connect(self.review_images)
         controls.addWidget(self.review_btn)
         controls.addWidget(self.test_button)
+        self.survey_row = QWidget()
+        survey_layout = QHBoxLayout(self.survey_row)
+        survey_layout.setContentsMargins(0, 0, 0, 0)
+        survey_layout.addWidget(QLabel("Spørreundersøkelse"))
+        self.survey_choice = QComboBox()
+        self.survey_choice.setAccessibleName("Knapp ved spørreundersøkelse")
+        self.survey_choice.addItem("Av", "")
+        for name in SURVEY_LABELS:
+            self.survey_choice.addItem(name, name)
+        self.survey_choice.setToolTip("Klikk bare denne knappen hvis en spørreundersøkelse vises.")
+        self.survey_choice.currentIndexChanged.connect(self.change_survey)
+        survey_layout.addWidget(self.survey_choice)
+        self.survey_demo = QPushButton("Prøv på øvelsesside")
+        self.survey_demo.setToolTip("Prøv knappen på en lokal øvelsesside uten pasientdata.")
+        self.survey_demo.clicked.connect(lambda: self.start_preview("survey"))
+        survey_layout.addWidget(self.survey_demo)
+        self.survey_status = QLabel()
+        survey_layout.addWidget(self.survey_status, 1)
+        box.addWidget(self.survey_row)
         outer.addWidget(frame)
         actions = QHBoxLayout()
         self.reset_button = QPushButton("Tilbakestill kilden")
@@ -593,6 +616,8 @@ class SearchPlanDialog(ScreenDialog):
             options_for_site = actions.get(db, {})
             n = sum(map(len, options_for_site.get("steps", {}).values()))
             cookies = " · avvis valgfrie" if options_for_site.get("reject") else ""
+            if options_for_site.get("survey"):
+                cookies += " · undersøkelse: " + options_for_site["survey"]
             lines.append(f"{db} · {' / '.join(modes)} · bilder {pictures} · {n} trinn{cookies}")
         answer = QMessageBox.question(
             self, "Erstatt søk og utsnitt for alle kilder?",
@@ -620,6 +645,11 @@ class SearchPlanDialog(ScreenDialog):
         self.fill_second()
         for control in (self.pick_button, self.preview_button, self.reject_box):
             control.setVisible(db in EXAMPLES)
+        self.survey_row.setVisible(db in EXAMPLES)
+        with QSignalBlocker(self.survey_choice):
+            self.survey_choice.setCurrentIndex(self.survey_choice.findData(self.actions.get(db, {}).get("survey", "")))
+        self.survey_demo.setEnabled(bool(self.survey_choice.currentData()))
+        self.survey_status.clear()
         with QSignalBlocker(self.reject_box):
             self.reject_box.setChecked(self.actions.get(db, {}).get("reject", False))
         self.reset_area.setVisible(db in self.areas)
@@ -673,7 +703,7 @@ class SearchPlanDialog(ScreenDialog):
         self.steps_info.setText(text if len(text) <= 50 else f"{len(steps)} trinn · {text[:34]}…")
         self.steps_btn.setVisible(0 <= i < len(groups))
         self.clear_steps.setVisible(bool(steps))
-        self.test_button.setVisible(db == "ClinVar" or bool(groups or options.get("reject")))
+        self.test_button.setVisible(db == "ClinVar" or bool(groups or options.get("reject") or options.get("survey")))
         self.capture_info.setToolTip("")
         self.preview_button.setVisible(db in EXAMPLES and not options.get("steps"))
         self.preview_button.setToolTip("Velg bokser på et stillbilde fra Edge.")
@@ -688,10 +718,18 @@ class SearchPlanDialog(ScreenDialog):
 
     def set_actions(self, reject, steps):
         db = self.database.currentText()
-        if reject or steps:
+        survey = self.survey_choice.currentData() if db in EXAMPLES else ""
+        if reject or steps or survey:
             self.actions[db] = {"reject": reject, "steps": steps}
+            if survey:
+                self.actions[db]["survey"] = survey
         else:
             self.actions.pop(db, None)
+
+    def change_survey(self):
+        self.survey_demo.setEnabled(bool(self.survey_choice.currentData()))
+        self.survey_status.clear()
+        self.toggle_cookie(self.reject_box.isChecked())
 
     def toggle_cookie(self, checked):
         options = self.actions.get(self.database.currentText(), {})
@@ -843,6 +881,8 @@ class SearchPlanDialog(ScreenDialog):
     def reset_source(self):
         db = self.database.currentText()
         self.actions.pop(db, None)
+        with QSignalBlocker(self.survey_choice):
+            self.survey_choice.setCurrentIndex(0)
         for key in (db, db + ":dup", db + ":next", db + ":dup:next"):
             self.preferences.pop(key, None)
         self.update_areas([])
@@ -851,6 +891,7 @@ class SearchPlanDialog(ScreenDialog):
         self.update_areas([])
 
     def set_busy(self, busy):
+        self.survey_row.setEnabled(not busy)
         for control in (self.database, self.variant, self.choice, self.next_choice, self.reset_button,
                         self.reset_area, self.slot_choice, self.remove_area, self.save_button,
                         self.import_btn, self.export_btn, self.reject_box, self.preview_button,
@@ -870,14 +911,16 @@ class SearchPlanDialog(ScreenDialog):
             return
         db = self.database.currentText()
         profile = self.settings.browser_profile_root_path / db.lower()
-        self.images = []
-        self.review_btn.hide()
+        if mode != "survey":
+            self.images = []
+            self.review_btn.hide()
+        self.survey_status.clear()
         if mode == "test":
             self.tested.pop(db, None)
         self.worker = PreviewThread(profile, db, self, mode)
         self.worker.verification.connect(self.verification_changed)
         self.worker.finished.connect(self.show_preview)
-        self.capture_info.setText("Tester i Edge …" if mode == "test" else "Velg i Edge …")
+        self.capture_info.setText("Tester i Edge …" if mode in ("test", "survey") else "Velg i Edge …")
         self.set_busy(True)
         self.worker.start()
 
@@ -900,6 +943,9 @@ class SearchPlanDialog(ScreenDialog):
                 self.capture_info.setText(f"Bilde {failed[1]} · Sjekk utsnitt")
             QMessageBox.warning(self, "Edge", worker.error)
             return
+        if worker.mode == "survey":
+            self.survey_status.setText(f"Øvelsesside · «{worker.options['survey']}» valgt")
+            return
         if worker.mode == "test":
             count = worker.result
             if len(worker.images) == count:
@@ -913,6 +959,10 @@ class SearchPlanDialog(ScreenDialog):
             return
         if worker.mode == "record":
             db = worker.database
+            if isinstance(worker.result, dict) and worker.result.get("survey") in SURVEY_LABELS:
+                self.survey_choice.setCurrentText(worker.result["survey"])
+                self.survey_status.setText("Valgt i Edge")
+                return
             steps = dict(self.actions.get(db, {}).get("steps", {}))
             for i, (keys, signature, commands, reject) in enumerate(worker.result, worker.index):
                 number = str(i + 1)
@@ -962,6 +1012,8 @@ class SearchPlanDialog(ScreenDialog):
                     QMessageBox.information(self, "Test oppsett", f"Test {db} før du deler endringene.")
                     return
                 changes.append(f"{db} · {len(current[1])} egne bilder" if current[1] else f"{db} · standardbilder")
+                if current[2].get("survey") != self.image_settings(db, original=True)[2].get("survey"):
+                    changes[-1] += " · spørreundersøkelse: " + current[2].get("survey", "Av")
             if self.preferences != self.settings.search_preferences:
                 changes.append("Endret søkerekkefølge")
             if changes and QMessageBox.question(self, "Lagre for alle", "\n".join(changes) +

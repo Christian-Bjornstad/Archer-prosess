@@ -133,6 +133,27 @@ eller skript. Se [NCBIs veiledning om søk i ClinVar](https://www.ncbi.nlm.nih.g
 og [Microsofts beskrivelse av Edge DevTools Protocol](https://learn.microsoft.com/en-us/microsoft-edge/devtools/protocol/).
 Oppslag i appen går via Edge uten nye database-API-er.
 
+## Husk et svar på en spørreundersøkelse
+
+1. Velg **Søk og skjermbilder** og riktig kilde. Under **Spørreundersøkelse**
+   velger du knappeteksten, for eksempel **No thanks**. Velg **Av** for å fjerne regelen.
+2. Hvis spørsmålet er synlig i **Rediger i Edge**, kan du i stedet klikke
+   på avvisningsknappen i **Utsnitt** før du endrer bilde 1. Velg **Husk**
+   i panelet. Du kommer tilbake til VPM med uendrede bilder.
+3. Velg **Prøv på øvelsesside**. Dette åpner en lokal test i Edge uten
+   databaseoppslag. **Test oppsett** bruker kildens eksempelside. En test uten
+   spørreundersøkelse bekrefter ikke at en fremtidig dialog blir gjenkjent.
+4. Velg **Lagre valg**. Ved fellesoppsett må alle maskiner være oppdatert til
+   minst 0.2.2 før gruppen deler en ny regel. Bruk **Test oppsett** og
+   **Lagre for alle** og bekreft endringen.
+
+Regelen brukes i ClinVar, COSMIC, OncoKB eller Franklin, avhengig av hvilken
+kilde du valgte. VPM ser etter én synlig invitasjon og én entydig knapp før
+bildeopptak. Hver kilde har ett valg. Hvis spørsmålet ligger i en innebygd
+ramme eller bruker en annen knapp, må du kanskje lukke det selv. Ved redigering
+kan du bruke **Pause** og **Fortsett** for et engangsvalg. Informasjonskapsler
+har et eget valg. Regelen gjelder ikke reCAPTCHA.
+
 ## Kontrollere grafene i Franklin
 
 Bruk standardoppsettet for å få med **Predictions** og **Population Frequencies**.

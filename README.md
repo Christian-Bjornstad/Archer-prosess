@@ -20,7 +20,7 @@ må kontrolleres av kvalifisert personell før klinisk bruk.
 
 ## Krav og installasjon
 
-Kontroller versjon 0.2.1 før bruk i et eget testmiljø med syntetiske data.
+Kontroller versjon 0.2.2 før bruk i et eget testmiljø med syntetiske data.
 Innstillinger og Edge-profiler tilhører Windows-brukeren og deles mellom installasjoner.
 Velg en egen rapportmappe for testen. Bruk kopier hvis du tester gjenåpning.
 
@@ -34,7 +34,7 @@ wheel-filen for versjonen du skal bruke:
 
 ```powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .\archer_prosess-0.2.1-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install .\archer_prosess-0.2.2-py3-none-any.whl
 .\.venv\Scripts\vpm-tolkning.exe
 ```
 

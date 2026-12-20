@@ -16,8 +16,6 @@ BUTTON_LABELS = (
     "Accept essential",
     "Accept necessary",
     "Only necessary",
-    "No thanks",
-    "Maybe later",
     "Got it",
 )
 
@@ -38,6 +36,9 @@ def dismiss_known_overlays(page: Any) -> list[str]:
         for index in range(containers.count()):
             container = containers.nth(index)
             if not container.is_visible():
+                continue
+            if re.search(r"survey|questionnaire|feedback|tell us about your visit|spørreundersøkelse",
+                         container.inner_text(), re.I):
                 continue
             buttons = container.locator("button")
             labels = buttons.all_inner_texts()

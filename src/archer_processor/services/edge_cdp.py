@@ -493,6 +493,13 @@ class _CdpConnection:
 
 
 class EdgeCdpPage:
+    survey_rule: tuple[str, str] | None = None
+
+    def _check_survey(self, *, after=False):
+        if self.survey_rule:
+            from .survey import dismiss_survey
+            dismiss_survey(self, *self.survey_rule, check_only=after)
+
     def __init__(self, target_id: str, websocket_url: str) -> None:
         self.target_id = target_id
         self._connection = _CdpConnection(websocket_url)
@@ -631,10 +638,12 @@ class EdgeCdpPage:
 
     def preview_png(self, width: int, height: int) -> bytes:
         """Read a bounded page preview for the area picker without a file."""
+        self._check_survey()
         result = self._connection.call("Page.captureScreenshot", {
             "format": "png", "captureBeyondViewport": True, "fromSurface": True,
             "clip": {"x": 0, "y": 0, "width": width, "height": height, "scale": 0.75},
         })
+        self._check_survey(after=True)
         return base64.b64decode(result["data"])
 
     def screenshot(
@@ -644,6 +653,7 @@ class EdgeCdpPage:
         full_page: bool = False,
         clip: dict[str, float] | None = None,
     ) -> None:
+        self._check_survey()
         params: dict[str, Any] = {
             "format": "png",
             "captureBeyondViewport": bool(full_page or clip),
@@ -685,6 +695,7 @@ class EdgeCdpPage:
                 if bounds["width"] * bounds["height"] > 32_000_000:
                     raise EdgeCdpError("Utsnittet er for stort. Velg et mindre område.")
         result = self._connection.call("Page.captureScreenshot", params)
+        self._check_survey(after=True)
         output = Path(path)
         output.parent.mkdir(parents=True, exist_ok=True)
         data = base64.b64decode(result["data"])
