@@ -95,6 +95,11 @@ class ExcelReportWriter:
     def __init__(self, who_driver_genes: frozenset[str] | None = None) -> None:
         self.who_driver_genes = WHO_DRIVER_GENES if who_driver_genes is None else who_driver_genes
 
+        # Reuse the same immutable styles across headers, rows and both worksheets.
+        self._cell_border = self._border()
+        self._data_alignment = Alignment(vertical="center", wrap_text=False)
+        self._bold_font = Font(bold=True)
+
     colors = {
         "navy": "163B5C",
         "blue": "2F75B5",
@@ -305,7 +310,7 @@ class ExcelReportWriter:
             ]
             for col_index, value in enumerate(values, start=1):
                 cell = ws.cell(row_index, col_index, value)
-                cell.border = self._border()
+                cell.border = self._cell_border
                 cell.alignment = Alignment(vertical="top", wrap_text=col_index in {9, 10, 11})
                 if col_index == 6 and value is not None:
                     cell.number_format = "0.00%"
@@ -389,7 +394,7 @@ class ExcelReportWriter:
             evidence_columns = set(range(evidence_start, evidence_start + len(database_columns)))
             for col_index, value in enumerate(values, start=1):
                 cell = ws.cell(row_index, col_index, value)
-                cell.border = self._border()
+                cell.border = self._cell_border
                 cell.alignment = Alignment(
                     vertical="top",
                     wrap_text=col_index in {4, 14, 21, 22} or col_index in evidence_columns,
@@ -422,7 +427,7 @@ class ExcelReportWriter:
                     match.get("Artf"),
                 ]
                 for col_index, value in enumerate(values, start=1):
-                    ws.cell(row_index, col_index, value).border = self._border()
+                    ws.cell(row_index, col_index, value).border = self._cell_border
                 row_index += 1
         self._fit(ws)
 
@@ -460,7 +465,7 @@ class ExcelReportWriter:
                 ]
                 for col_index, value in enumerate(values, start=1):
                     cell = ws.cell(row_index, col_index, value)
-                    cell.border = self._border()
+                    cell.border = self._cell_border
                     cell.alignment = Alignment(vertical="top", wrap_text=col_index in {6, 8})
                 if item.url:
                     ws.cell(row_index, 9).hyperlink = item.url
@@ -511,7 +516,7 @@ class ExcelReportWriter:
             cell.fill = PatternFill("solid", fgColor=self.colors["navy"])
             cell.font = Font(bold=True, color=self.colors["white"])
             cell.alignment = Alignment(horizontal="center", vertical="center")
-            cell.border = self._border()
+            cell.border = self._cell_border
 
     def _fit(self, ws, max_width: int = 38) -> None:
         for column_cells in ws.columns:
@@ -562,14 +567,14 @@ class ExcelReportWriter:
                 values.append(run_date.replace("-", "_"))
             for col_index, value in enumerate(values, start=1):
                 cell = ws.cell(row_index, col_index, value)
-                cell.border = self._border()
-                cell.alignment = Alignment(vertical="center", wrap_text=False)
+                cell.border = self._cell_border
+                cell.alignment = self._data_alignment
                 raw_index = col_index - 1
                 if 0 <= raw_index < len(raw_columns) and raw_columns[raw_index] == "AF" and value not in [None, ""]:
                     cell.number_format = "0%"
-                    cell.font = Font(bold=True)
+                    cell.font = self._bold_font
                 if 0 <= raw_index < len(raw_columns) and raw_columns[raw_index] == "Symbol":
-                    cell.font = Font(bold=True)
+                    cell.font = self._bold_font
             self._style_variant_row(ws, row_index, variant)
             ws.row_dimensions[row_index].height = 18
             if hide_excluded and variant.decision == "excluded":

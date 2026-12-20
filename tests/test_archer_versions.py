@@ -121,3 +121,40 @@ def test_worker_logs_detected_version(tmp_path):
     worker.run()
     assert errors == []
     assert "Archer version detected: v7 (TSV headers)" in messages
+
+
+def test_tsv_retains_source_rows_and_original_column_names(tmp_path):
+    lines = (FIXTURES / "sample_variants.tsv").read_text(encoding="utf-8").splitlines()
+    source = tmp_path / "extra.tsv"
+    source.write_text(
+        f"{lines[0]}\tExtra field\tExtra-field\n"
+        f"{lines[1]}\tfirst\tsecond\n"
+        f"{lines[2]}\tthird\tfourth\n",
+        encoding="utf-8",
+    )
+    rows = ArcherTsvReader().read(source)
+    assert [row.source_row for row in rows] == [2, 3]
+    assert list(rows[0].raw) == source.read_text(encoding="utf-8").splitlines()[0].split("\t")
+    assert [(row.raw["Extra field"], row.raw["Extra-field"]) for row in rows] == [
+        ("first", "second"), ("third", "fourth")
+    ]
+
+
+@pytest.mark.parametrize("version", ["v6", "v7"])
+def test_excel_data_styles_stay_scoped_to_their_columns(tmp_path, version):
+    source = v7_input(tmp_path) if version == "v7" else FIXTURES / "sample_variants.tsv"
+    result = VariantProcessor().process(source, "2026-10-05")
+    path = ExcelReportWriter().write(result, tmp_path / "styles.xlsx")
+    workbook = load_workbook(path)
+    try:
+        sheet = workbook["With Artifacts"]
+        headers = [cell.value for cell in sheet[1]]
+        for row in sheet.iter_rows(min_row=2):
+            cells = dict(zip(headers, row, strict=True))
+            assert cells["AF"].number_format == "0%"
+            assert cells["AF"].font.bold and cells["Symbol"].font.bold
+            assert not cells["Sample"].font.bold
+            assert cells["Sample"].alignment.vertical == "center"
+            assert cells["Sample"].border.left.style == "thin"
+    finally:
+        workbook.close()

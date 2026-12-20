@@ -64,9 +64,13 @@ class ArcherTsvReader:
             low_memory=False,
             converters={"gnomAD AF": str},
         )
+        # Plain tuples avoid creating a Series per row and keep the original headers.
+        columns = tuple(frame.columns)
         return [
-            self.row_to_variant(path, index + 2, row.to_dict())
-            for index, row in frame.iterrows()
+            self.row_to_variant(path, source_row, dict(zip(columns, values, strict=True)))
+            for source_row, values in enumerate(
+                frame.itertuples(index=False, name=None), start=2
+            )
         ]
 
     def row_to_variant(
