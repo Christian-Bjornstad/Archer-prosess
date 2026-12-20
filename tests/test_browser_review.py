@@ -2108,7 +2108,7 @@ def test_franklin_assessment_waits_for_dynamic_panels_before_capture(tmp_path):
             pass
 
         def evaluate(self, script):
-            pass
+            self.scrolled = True
 
         def bounding_box(self):
             top = 80 if self.name == "Predictions" else 280
@@ -2127,9 +2127,8 @@ def test_franklin_assessment_waits_for_dynamic_panels_before_capture(tmp_path):
             return {"x": 20, "y": top, "width": 900, "height": 180}
 
         def evaluate(self, script):
-            if "scrollWidth" in script:
-                return {"width": 980, "height": 180}
-            return {"height": 180, "textLength": 250}
+            assert self.heading.scrolled
+            return dict(self.bounding_box(), width=980, pending=False, text="Result", bars=[42])
 
         def screenshot(self, **kwargs):
             self.captures.append(kwargs)
@@ -2163,12 +2162,13 @@ def test_franklin_assessment_waits_for_dynamic_panels_before_capture(tmp_path):
 
         def screenshot(self, **kwargs):
             self.capture.append(kwargs)
+            Path(kwargs["path"]).write_bytes(b"frame")
 
     page = Page()
 
     screenshots = service._capture_franklin_assessment(page, variant, tmp_path)
 
-    assert page.waits == [500, 500, 500, 500]
+    assert sum(page.waits) == 4000
     assert [item["label"] for item in screenshots] == [
         "Predictions",
         "Population frequencies",

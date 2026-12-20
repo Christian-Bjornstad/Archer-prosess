@@ -133,6 +133,18 @@ eller skript. Se [NCBIs veiledning om søk i ClinVar](https://www.ncbi.nlm.nih.g
 og [Microsofts beskrivelse av Edge DevTools Protocol](https://learn.microsoft.com/en-us/microsoft-edge/devtools/protocol/).
 Oppslag i appen går via Edge uten nye database-API-er.
 
+## Kontrollere grafene i Franklin
+
+Bruk standardoppsettet for å få med **Predictions** og **Population Frequencies**.
+VPM ruller til hver graf og venter til tekst, plassering og søyler har vært
+stabile i to sekunder. Enkeltverdier kan være grå. En helt grå prediksjonsgraf
+uten tydelig melding om manglende data blir ikke godkjent. Hvis alle
+frekvensene viser N/A, venter VPM på tolv sekunder med uendret visning.
+
+Ved tidsavbrudd prøver VPM å åpne Assessment Tools én gang til for samme
+variant. Hvis bildet fortsatt mangler, vises oppslaget som ufullstendig.
+Kontroller varianten i Franklin før du bruker vedlegget.
+
 ## Kontrollere standardbildet i ClinVar
 
 Velg **ClinVar → Test oppsett**. Hvis det er lagret egne bilder, prøver VPM

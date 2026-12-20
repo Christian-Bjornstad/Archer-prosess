@@ -100,6 +100,9 @@ _AMINO_ACID_3_TO_1 = {
 }
 
 
+_FRANKLIN_PANEL = Path(__file__).with_name("franklin_panel.js").read_text(encoding="utf-8")
+
+
 class BrowserAutomationUnavailable(RuntimeError):
     """The optional visible-browser runtime is not installed or cannot start."""
 
@@ -4055,6 +4058,8 @@ class BrowserReviewService:
         variant: VariantRecord,
         artifact_directory: Path,
     ) -> list[dict[str, str]]:
+        from uuid import uuid4
+
         variant_url = page.url.split("?", 1)[0]
         if not re.search(r"/clinical-db/variant/snp(?:Tumor)?/", variant_url):
             raise ValueError("Franklin did not resolve to a variant page.")
@@ -4089,6 +4094,7 @@ class BrowserReviewService:
         base_path = self._screenshot_path(
             artifact_directory, "Franklin", variant
         )
+        batch = uuid4().hex
         screenshots: list[dict[str, str]] = []
         for label, heading, section, suffix in (
             ("Predictions", prediction_heading, prediction_section, "predictions"),
@@ -4099,89 +4105,71 @@ class BrowserReviewService:
                 "population-frequencies",
             ),
         ):
-            self._wait_for_franklin_section_stability(page, section)
-            heading.evaluate("el => el.scrollIntoView({block: 'start'})")
+            heading.evaluate("el => el.scrollIntoView({block: 'start', behavior: 'instant'})")
             page.evaluate("window.scrollTo(0, Math.max(0, window.scrollY - 20))")
             screenshot_path = base_path.with_name(
-                f"{base_path.stem}-{suffix}{base_path.suffix}"
+                f"{base_path.stem}-{batch}-{suffix}{base_path.suffix}"
             )
-            heading_box = heading.bounding_box()
-            section_box = section.bounding_box()
-            if heading_box is None or section_box is None:
-                raise ValueError(f"Franklin {label} panel was not visible.")
-            dimensions = section.evaluate(
-                """
-                el => {
-                  const root = el.getBoundingClientRect();
-                  const descendants = [el, ...el.querySelectorAll('*')]
-                    .map(node => node.getBoundingClientRect())
-                    .filter(rect => rect.width > 0 && rect.height > 0);
-                  return {
-                    width: Math.max(
-                      el.scrollWidth,
-                      ...descendants.map(rect => rect.right - root.left)
-                    ),
-                    height: Math.max(
-                      el.scrollHeight,
-                      ...descendants.map(rect => rect.bottom - root.top)
-                    )
-                  };
-                }
-                """
-            )
-            left = min(float(heading_box["x"]), float(section_box["x"]))
-            top = min(float(heading_box["y"]), float(section_box["y"]))
-            right = max(
-                float(heading_box["x"] + heading_box["width"]),
-                float(section_box["x"])
-                + max(float(section_box["width"]), float(dimensions.get("width") or 0)),
-            )
-            bottom = max(
-                float(heading_box["y"] + heading_box["height"]),
-                float(section_box["y"])
-                + max(float(section_box["height"]), float(dimensions.get("height") or 0)),
-            )
-            clip_top = max(0, top - 64)
-            clip_left = max(0, left)
-            clip = {
-                "x": clip_left,
-                "y": clip_top,
-                "width": right - clip_left + 16,
-                "height": bottom - clip_top,
-            }
-            self._capture_with_incident_retry(
-                page,
-                screenshot_path,
-                lambda path=screenshot_path, area=clip: page.screenshot(
-                    path=str(path), clip=area
-                ),
-            )
+            self._capture_franklin_panel(page, section, heading, label, assessment_url, screenshot_path)
             screenshots.append(
                 {"label": label, "path": str(screenshot_path), "url": assessment_url}
             )
         return screenshots
 
-    def _wait_for_franklin_section_stability(self, page: Any, section: Any) -> None:
-        """Wait until a dynamic Franklin assessment panel stops changing."""
-        previous: tuple[int, int] | None = None
-        stable_reads = 0
-        for _ in range(8):
+    def _capture_franklin_panel(
+        self, page: Any, section: Any, heading: Any, label: str, url: str, path: Path,
+    ) -> None:
+        """Only publish a validated frame from a stable render of this variant."""
+        from tempfile import TemporaryDirectory
+
+        def measure():
             self._check_cancelled()
-            state = section.evaluate(
-                "el => ({height: el.scrollHeight, textLength: el.innerText.trim().length})"
-            )
-            current = (
-                int(state.get("height") or 0),
-                int(state.get("textLength") or 0),
-            )
-            if current == previous and current[0] > 0 and current[1] > 0:
-                stable_reads += 1
-                if stable_reads >= 2:
+            if page.url != url:
+                raise LayoutChanged("Franklin byttet side under opptaket.")
+            return section.evaluate(_FRANKLIN_PANEL)
+
+        with TemporaryDirectory(dir=path.parent) as directory:
+            target = Path(directory) / path.name
+            previous = None
+            stable = 0
+            invalid = False
+            # The outer assessment retry reloads this view once on timeout.
+            for poll in range(41):
+                if poll:
+                    self._interruptible_page_wait(page, 500)
+                state = measure()
+                stable = stable + 1 if state and state == previous else 0
+                previous = state
+                if not state or stable < 4:
+                    continue
+                if state["pending"]:
+                    # A graph containing only gray bars can be a placeholder.
+                    # Accept explicit N/A frequencies only after a longer wait.
+                    if label == "Predictions" or not state["allUnavailable"] or stable < 24:
+                        continue
+                box = heading.bounding_box()
+                if not box or state["width"] <= 0 or state["height"] <= 0:
+                    continue
+                x = max(0, min(box["x"], state["x"]))
+                y = max(0, min(box["y"], state["y"]) - 64)
+                right = max(box["x"] + box["width"], state["x"] + state["width"])
+                bottom = max(box["y"] + box["height"], state["y"] + state["height"])
+                clip = dict(x=x, y=y, width=right - x + 16, height=bottom - y)
+                target.unlink(missing_ok=True)
+                page.screenshot(path=str(target), clip=clip)
+                if measure() != state:
+                    previous = None
+                    continue
+                validation = self.capture_validator(target)
+                if validation.valid:
+                    target.replace(path)
                     return
-            else:
-                stable_reads = 0
-            previous = current
-            page.wait_for_timeout(500)
+                if invalid:
+                    raise IncompleteCaptureError(validation)
+                invalid = True
+                previous = None
+                self._interruptible_page_wait(page, 3000)
+        raise TimeoutError(f"Franklin · {label} ble ikke ferdig lastet. Kontroller bildet i Edge.")
 
     def _capture_mtbp_variant_with_fallback(
         self,

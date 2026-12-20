@@ -1,4 +1,4 @@
-# VPM Tolkning · 0.2.0
+# VPM Tolkning · 0.2.1
 
 Bruk den nye hurtigguiden når du har knappen **Søk og skjermbilder**.
 Den viser import, søkevalg for alle fem kildene, bildeutsnitt og kontroll av vedlegg.
